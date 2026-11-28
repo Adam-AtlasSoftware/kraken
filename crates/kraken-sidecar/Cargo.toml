@@ -11,7 +11,6 @@ publish = false
 kraken-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile = "3"
 thiserror.workspace = true
 tokio = { version = "1.47", features = ["rt", "sync", "time", "macros", "io-util", "net", "fs"] }
 tokio-util = { version = "0.7.16", default-features = false }
@@ -34,6 +33,7 @@ windows-sys = { version = "0.61", features = [
 landlock = "0.4.7"
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "net"] }
 
 [target.'cfg(windows)'.dev-dependencies]

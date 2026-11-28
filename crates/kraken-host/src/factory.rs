@@ -521,6 +521,7 @@ impl EngineFactory for HostEngineFactory {
                 library: false,
                 specs: None,
                 worker: false,
+                rejected: None,
             }
         } else {
             self.native.probe()
@@ -542,6 +543,7 @@ impl EngineFactory for HostEngineFactory {
                         library: false,
                         specs: None,
                         worker: false,
+                        rejected: None,
                     },
                     Ok(()),
                 )
@@ -742,6 +744,7 @@ mod tests {
             library: true,
             specs: Some("/specs".into()),
             worker: true,
+            rejected: None,
         }
     }
 
@@ -801,6 +804,7 @@ mod tests {
             library: false,
             specs: None,
             worker: false,
+            rejected: None,
         };
         for archive in ["libkr.a", "kr-x64.lib", "libkr-x64.dll.a"] {
             let path = corpus.join(archive);
@@ -885,6 +889,7 @@ mod tests {
             library: true,
             specs: None,
             worker: true,
+            rejected: None,
         };
         let e = f
             .select_with(&elf, Some(EngineChoice::Native), &no_specs, &Ok(()))

@@ -797,16 +797,19 @@ impl Command for PatchExport {
             "Applies the byte patches that are switched on (all of them, or only the patch set \
              named by `group`) to a fresh copy of the program's binary and writes it to \
              `output_path`. The recorded original bytes are checked first, so a patch that does \
-             not line up is refused; the original binary is never touched. A PE file also gets \
-             its loader fix-ups (relocations, section sizes, signature, checksum), listed in \
-             `fixes`. Always asks for approval: an agent whose client cannot ask the person is \
-             refused and should ask them to run `kraken patch-export`. Give `output_path` as an \
-             absolute path: a relative one is taken relative to the project directory, not to \
-             the agent's working directory.\n\
+             not line up is refused; the original binary is never overwritten. PE loader \
+             fix-ups are listed in `fixes`. Always asks for approval: an agent whose client \
+             cannot ask the person is refused and should ask them to run `kraken patch-export`. \
+             An agent may not write into hidden or KRAKEN's own folders, nor over an existing \
+             file without `overwrite`. A relative `output_path` is taken relative to the \
+             project directory, not the agent's working directory.\n\
              Example: patch_export {\"output_path\": \"patched.bin\", \"overwrite\": true}",
         )
         .details(
-            "For a PE file base relocations under patched bytes are turned off (or kept when \
+            "An agent's `output_path` may not be the binary, a hidden folder of the home \
+             directory (AppData on Windows), KRAKEN's install, data or settings folders, or \
+             the project's own files (database, metadata, engine state). \
+             For a PE file base relocations under patched bytes are turned off (or kept when \
              the bytes are still an address in the image), new absolute addresses in patched \
              code get entries, sections grow over bytes written into their padding (code \
              caves), an Authenticode certificate table is dropped and the checksum recomputed. \
@@ -820,14 +823,15 @@ impl Command for PatchExport {
     async fn run(
         &self,
         s: &Session,
-        _ctx: &CallContext,
+        ctx: &CallContext,
         args: PatchExportArgs,
     ) -> Result<PatchExportOut, ProtoError> {
         if args.output_path.trim().is_empty() {
             return Err(invalid("output_path is empty"));
         }
         let project = s.project()?;
-        let binary = PathBuf::from(project.meta().binary_path);
+        let meta = project.meta();
+        let binary = PathBuf::from(&meta.binary_path);
         let out = {
             let p = PathBuf::from(&args.output_path);
             if p.is_absolute() {
@@ -835,6 +839,33 @@ impl Command for PatchExport {
             } else {
                 project.dir().join(p)
             }
+        };
+        let engine_dir = std::path::Path::new(&meta.engine_dir)
+            .components()
+            .next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let reserved = [
+            crate::session::META_FILE,
+            crate::session::DB_FILE,
+            crate::project_lock::LOCK_FILE,
+            crate::project_lock::PID_FILE,
+            "rewrite.sqlite",
+            engine_dir.as_str(),
+        ];
+        let target = crate::trust::OutputTarget {
+            what: "output_path",
+            path: &out,
+            binary: &binary,
+            project_dir: project.dir(),
+            reserved: &reserved,
+            overwrite: args.overwrite,
+        };
+        let out = if ctx.needs_user_approval() {
+            crate::trust::check_agent_output(&target, &crate::trust::OutputPolicy::current())?
+        } else {
+            crate::trust::check_not_input_binary(&target)?;
+            out
         };
         let group = args.group.clone();
         let patches = project

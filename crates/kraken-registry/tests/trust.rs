@@ -293,3 +293,76 @@ async fn project_info_marks_the_binary_path_untrusted() {
             .ends_with("prog.bin")
     );
 }
+
+fn approving(mut c: CallContext) -> CallContext {
+    c.approval = Arc::new(AutoApprove);
+    c
+}
+
+#[tokio::test]
+async fn patch_export_never_writes_over_the_binary() {
+    let env = Setup::new(tiny()).start().await;
+    let before = std::fs::read(&env.binary).expect("binary");
+    for ctx in [approving(user()), approving(agent("r"))] {
+        let e = env
+            .err(
+                &ctx,
+                "patch_export",
+                json!({"output_path": env.binary.to_str().unwrap(), "overwrite": true}),
+            )
+            .await;
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{e}");
+        assert!(e.message.contains("original binary"), "{}", e.message);
+    }
+    assert_eq!(std::fs::read(&env.binary).expect("binary"), before);
+}
+
+#[tokio::test]
+async fn an_agents_patch_export_keeps_to_ordinary_new_files() {
+    let env = Setup::new(tiny()).start().await;
+    let a = approving(agent("r"));
+
+    // A relative path lands in the project directory.
+    let r = env
+        .ok(&a, "patch_export", json!({"output_path": "patched.bin"}))
+        .await;
+    assert!(env.project_dir.join("patched.bin").is_file(), "{r}");
+
+    // Writing it again needs overwrite.
+    let e = env
+        .err(&a, "patch_export", json!({"output_path": "patched.bin"}))
+        .await;
+    assert!(e.message.contains("already exists"), "{}", e.message);
+    env.ok(
+        &a,
+        "patch_export",
+        json!({"output_path": "patched.bin", "overwrite": true}),
+    )
+    .await;
+
+    // The project's own files are off limits even with overwrite.
+    let meta = std::fs::read(env.project_dir.join("meta.json")).expect("meta");
+    for name in ["meta.json", "project.kraken.sqlite"] {
+        let e = env
+            .err(
+                &a,
+                "patch_export",
+                json!({"output_path": name, "overwrite": true}),
+            )
+            .await;
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{e}");
+        assert!(e.message.contains("project files"), "{}", e.message);
+    }
+    assert_eq!(
+        std::fs::read(env.project_dir.join("meta.json")).expect("meta"),
+        meta
+    );
+
+    // A person keeps writing wherever they choose.
+    env.ok(
+        &approving(user()),
+        "patch_export",
+        json!({"output_path": env.tmp.path().join("mine.bin").to_str().unwrap()}),
+    )
+    .await;
+}

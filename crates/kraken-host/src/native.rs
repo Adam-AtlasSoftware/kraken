@@ -18,6 +18,9 @@ use engine_native::{Isolation, NativeConfig, NativeEngine, WorkerOptions, has_sp
 use kraken_proto::{ErrorCode, ProtoError};
 use kraken_registry::{EngineChoice, EngineKind, EngineSelection};
 
+/// Where a spec tree keeps the file [`has_specs`] looks for.
+const X86_64_SLA: &str = "Ghidra/Processors/x86/data/languages/x86-64.sla";
+
 /// The commands that make the native engine usable from a source checkout.
 pub const SETUP_COMMANDS: [&str; 3] = [
     "cargo xtask native-src",
@@ -36,6 +39,9 @@ pub struct NativeProbe {
     /// executable or through `KRAKEN_NATIVE_WORKER`), or the engine is configured to run
     /// in-process.
     pub worker: bool,
+    /// A spec tree that was named explicitly (`native_specs` in the configuration or
+    /// `KRAKEN_NATIVE_SPECS`) but lacks the compiled files.
+    pub rejected: Option<PathBuf>,
 }
 
 impl NativeProbe {
@@ -48,10 +54,15 @@ impl NativeProbe {
             .into_iter()
             .chain(NativeConfig::discover().map(|c| c.spec_root))
             .find(|p| has_specs(p));
+        let rejected = configured
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::var_os("KRAKEN_NATIVE_SPECS").map(PathBuf::from))
+            .filter(|p| !has_specs(p));
         NativeProbe {
             library: engine_native_sys::available(),
             specs,
             worker: WorkerOptions::default().locate().is_ok(),
+            rejected,
         }
     }
 
@@ -65,6 +76,15 @@ impl NativeProbe {
             ));
         }
         if self.specs.is_none() {
+            if let Some(root) = &self.rejected {
+                return Some(format!(
+                    "the Sleigh spec tree it was pointed at has no compiled x86-64 \
+                     specification: {} is missing; point KRAKEN_NATIVE_SPECS (or `native_specs` \
+                     in the configuration) at a compiled spec tree, or unset it and run `kraken \
+                     setup --native`",
+                    root.join(X86_64_SLA).display()
+                ));
+            }
             return Some(
                 "the compiled Sleigh (.sla) files are not installed; run `kraken setup --native` \
                  (or `cargo xtask native-sla` in a source checkout)"
@@ -143,10 +163,11 @@ pub fn binary_fit_in(path: &Path, specs: Option<&Path>) -> BinaryFit {
                 Ok(())
             } else {
                 Err(format!(
-                    "the compiled Sleigh files under {} lack {processor} ({sla}); run `kraken \
-                     setup --native` (or `cargo xtask native-sla` in a source checkout) to \
-                     compile them",
-                    root.display()
+                    "the compiled Sleigh files under {} lack {processor} ({} is missing); run \
+                     `kraken setup --native` (or `cargo xtask native-sla` in a source checkout) \
+                     to compile them, or point KRAKEN_NATIVE_SPECS at a tree that has it",
+                    root.display(),
+                    file.display()
                 ))
             }
         }
@@ -406,8 +427,10 @@ pub fn choose_raw(
                     .join(sla);
                 (!f.is_file()).then(|| {
                 format!(
-                    "the compiled Sleigh files under {} lack {sla}; run `kraken setup --native`",
-                    root.display()
+                    "the compiled Sleigh files under {} lack {sla} ({} is missing); run `kraken \
+                     setup --native`, or point KRAKEN_NATIVE_SPECS at a tree that has it",
+                    root.display(),
+                    f.display()
                 )
             })
             }),
@@ -580,6 +603,7 @@ mod tests {
             library,
             specs: specs.then(|| PathBuf::from("/specs")),
             worker: true,
+            rejected: None,
         }
     }
 
@@ -600,6 +624,7 @@ mod tests {
             library: true,
             specs: Some(tree.path().to_path_buf()),
             worker: true,
+            rejected: None,
         };
         let s = choose_raw(EngineChoice::Auto, &p, "cortex-m").unwrap();
         assert_eq!(s.kind, EngineKind::Native, "{}", s.reason);
@@ -793,9 +818,24 @@ mod tests {
     }
 
     #[test]
+    fn a_spec_tree_without_the_files_is_named_with_the_next_step() {
+        let empty = tempfile::tempdir().unwrap();
+        let p = NativeProbe {
+            rejected: Some(empty.path().to_path_buf()),
+            ..probe(true, false)
+        };
+        let why = p.problem().expect("a problem");
+        let file = empty.path().join(X86_64_SLA);
+        assert!(why.contains(&file.display().to_string()), "{why}");
+        assert!(why.contains("KRAKEN_NATIVE_SPECS"), "{why}");
+        assert!(why.contains("kraken setup --native"), "{why}");
+    }
+
+    #[test]
     fn a_missing_worker_is_a_problem_auto_avoids() {
         let no_worker = NativeProbe {
             worker: false,
+            rejected: None,
             ..probe(true, true)
         };
         let why = no_worker.problem().expect("a problem");
