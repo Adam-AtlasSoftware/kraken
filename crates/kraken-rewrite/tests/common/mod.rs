@@ -57,3 +57,10 @@ pub fn need_specs() -> bool {
     );
     false
 }
+
+/// For tests that compile and run a translation next to the oracle: the specs and a host that
+/// confines generated code. Without a sandbox (every host but Linux with Landlock) the test is
+/// skipped, unless `KRAKEN_REQUIRE_SANDBOX=1` makes that a failure.
+pub fn need_specs_and_sandbox() -> bool {
+    need_specs() && kraken_rewrite::sandbox::enforced_or_skip()
+}

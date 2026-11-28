@@ -432,7 +432,7 @@ async fn status_before_a_plan_and_with_one() {
 
 #[tokio::test]
 async fn a_cassette_translation_is_verified_stored_and_listed() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = pie_rig().await;
@@ -552,7 +552,7 @@ async fn a_cassette_translation_is_verified_stored_and_listed() {
 
 #[tokio::test]
 async fn a_wrong_translation_fails_with_a_counterexample_and_cannot_be_accepted() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = rig("pie_list-O0").await;
@@ -618,7 +618,7 @@ async fn a_wrong_translation_fails_with_a_counterexample_and_cannot_be_accepted(
 
 #[tokio::test]
 async fn a_counterexample_is_fed_back_and_the_repaired_attempt_is_a_second_version() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = rig("pie_list-O0").await;
@@ -695,7 +695,7 @@ async fn a_counterexample_is_fed_back_and_the_repaired_attempt_is_a_second_versi
 
 #[tokio::test]
 async fn spec_mode_writes_the_spec_first_then_reimplements_from_it() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = pie_rig().await;
@@ -756,7 +756,7 @@ async fn a_constructor_is_checked_and_reaches_the_model() {
 
 #[tokio::test]
 async fn only_users_accept_and_only_verified_units() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = pie_rig().await;
@@ -1010,7 +1010,7 @@ async fn accept_both(r: &Rig) {
 
 #[tokio::test]
 async fn export_builds_a_workspace_in_the_sandbox_and_the_symbol_table_matches() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = pie_rig().await;
@@ -1082,7 +1082,7 @@ async fn export_builds_a_workspace_in_the_sandbox_and_the_symbol_table_matches()
 
 #[tokio::test]
 async fn the_original_program_runs_the_accepted_rust_through_the_preload_library() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = pie_rig().await;
@@ -1192,7 +1192,7 @@ async fn the_original_program_runs_the_accepted_rust_through_the_preload_library
 
 #[tokio::test]
 async fn export_needs_accepted_units_and_a_safe_target() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = pie_rig().await;
@@ -1523,7 +1523,7 @@ fn prompt_of(req: &ChatRequest) -> String {
 
 #[tokio::test]
 async fn hints_are_stored_reach_the_prompt_and_retranslate_with_them() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = rig("pie_list-O0").await;

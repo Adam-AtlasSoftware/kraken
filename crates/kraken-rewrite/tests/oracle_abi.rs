@@ -220,7 +220,7 @@ fn diff(
 
 #[test]
 fn doubles_and_callbacks_go_through_the_differential_test_end_to_end() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     use kraken_rewrite::difftest::Verdict;
@@ -267,7 +267,7 @@ fn doubles_and_callbacks_go_through_the_differential_test_end_to_end() {
 
 #[test]
 fn the_generic_inputs_accept_the_reference_comparator() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     use kraken_rewrite::difftest::{DiffOptions, Verdict, run_differential};

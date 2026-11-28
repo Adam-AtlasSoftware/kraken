@@ -159,7 +159,7 @@ async fn registry_decompile_feeds_the_task_prompt() {
 
 #[tokio::test]
 async fn cassette_backed_rewrite_of_every_target_verifies_and_is_stored() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let provider = api(ReplayProvider::from_path(&cassette_path()).expect("cassette"));
@@ -214,7 +214,7 @@ async fn cassette_backed_rewrite_of_every_target_verifies_and_is_stored() {
 
 #[tokio::test]
 async fn a_wrong_translation_is_stored_as_a_failed_version_with_its_counterexample() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let t = target("cmp_id").expect("target");

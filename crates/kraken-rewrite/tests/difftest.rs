@@ -55,7 +55,7 @@ fn assert_caught(id: &str, from: &str, to: &str) -> DiffReport {
 
 #[test]
 fn cmp_id_reference_passes() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     assert_pass("cmp_id");
@@ -63,7 +63,7 @@ fn cmp_id_reference_passes() {
 
 #[test]
 fn cmp_dist_reference_passes() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     assert_pass("cmp_dist");
@@ -71,7 +71,7 @@ fn cmp_dist_reference_passes() {
 
 #[test]
 fn vm_run_reference_passes() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     assert_pass("vm_run");
@@ -79,7 +79,7 @@ fn vm_run_reference_passes() {
 
 #[test]
 fn evaluate_reference_passes() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     assert_pass("evaluate");
@@ -87,7 +87,7 @@ fn evaluate_reference_passes() {
 
 #[test]
 fn cmp_id_returning_the_sign_instead_of_the_difference_fails() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     // The "nicer" comparator: same ordering, different return value.
@@ -109,7 +109,7 @@ fn cmp_id_returning_the_sign_instead_of_the_difference_fails() {
 
 #[test]
 fn cmp_dist_without_wrapping_fails_on_overflow() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     // Plain operators panic on overflow (the runner is built with overflow checks): the
@@ -130,7 +130,7 @@ fn cmp_dist_without_wrapping_fails_on_overflow() {
 
 #[test]
 fn vm_run_with_swapped_sub_operands_fails() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = assert_caught(
@@ -149,7 +149,7 @@ fn vm_run_with_swapped_sub_operands_fails() {
 
 #[test]
 fn vm_run_with_a_wrong_error_message_fails_through_stderr() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = assert_caught("vm_run", "\"stack underflow\"", "\"stack underrun\"");
@@ -164,7 +164,7 @@ fn vm_run_with_a_wrong_error_message_fails_through_stderr() {
 
 #[test]
 fn evaluate_with_euclidean_remainder_fails_on_negative_operands() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = assert_caught("evaluate", "v % r", "v.rem_euclid(r)");
@@ -278,7 +278,7 @@ pub unsafe extern "C" fn node_new(a0: i32, a1: *mut u8, a2: i32, a3: i32, a4: f6
 
 #[test]
 fn a_constructor_is_checked_by_the_object_it_returns() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = node_new_run(NODE_NEW);
@@ -341,7 +341,7 @@ pub unsafe extern "C" fn print_rec(a0: *mut u8, _a1: *mut u8) {
 
 #[test]
 fn a_function_printing_a_double_is_checked_on_its_own() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let r = print_rec_run(PRINT_REC);

@@ -301,7 +301,7 @@ fn run_shape(oracle: &mut FunctionOracle, s: &Shape, policy: FloatPolicy) -> Ver
 }
 
 fn all_shapes_at(opt: &str) {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let mut oracle =
@@ -324,7 +324,7 @@ fn every_abi_shape_agrees_between_the_oracle_and_native_rust_at_o2() {
 /// `(a + b) + c` against `a + (b + c)`: one unit in the last place apart on the numbers below.
 #[test]
 fn float_policy_decides_whether_a_last_bit_difference_is_a_difference() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let mut oracle = FunctionOracle::load(&corpus_bin("abi_shapes-O2"), &config()).expect("oracle");
@@ -368,7 +368,7 @@ fn float_policy_decides_whether_a_last_bit_difference_is_a_difference() {
 /// A reference that mishandles the second eightbyte of a mixed structure is caught.
 #[test]
 fn a_wrong_structure_reference_fails() {
-    if !common::need_specs() {
+    if !common::need_specs_and_sandbox() {
         return;
     }
     let mut oracle = FunctionOracle::load(&corpus_bin("abi_shapes-O2"), &config()).expect("oracle");
