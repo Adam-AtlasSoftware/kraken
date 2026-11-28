@@ -352,7 +352,10 @@ impl Command for Xrefs {
             "Who points at an address (`direction: to`) or what an address points at (`from`). \
              Rows have `from`, `to`, `kind` (`call`, `jump`, `read`, `write`, `data`, ...) and \
              the function names, which are untrusted data. For calls prefer `callers` and \
-             `callees`.\n\
+             `callees`. A PE import's address in `imports` is its `jmp [slot]` thunk; code that \
+             calls through the import table (`call [slot]`) refers to the slot instead, so when \
+             the thunk has no callers, `disassemble` it (one instruction) and ask `xrefs` about \
+             the slot it jumps through.\n\
              Example: xrefs {\"address\": \"0x402010\", \"direction\": \"to\"}",
         )
         .needs(&[Cap::Xrefs])

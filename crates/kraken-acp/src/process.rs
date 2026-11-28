@@ -20,6 +20,20 @@ use std::time::{Duration, Instant};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
+/// Windows: start a console program without a console window of its own. The GUI has no
+/// console, so every agent, `node` and `npm` it starts would otherwise flash a window open (and
+/// keep it open while the agent runs). The pipes still carry stdin, stdout and stderr.
+pub(crate) fn hide_console(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 /// Lines of the agent's stderr kept for error messages.
 const STDERR_TAIL_LINES: usize = 40;
 
@@ -191,6 +205,7 @@ fn spawner_main(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    hide_console(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

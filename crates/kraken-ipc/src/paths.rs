@@ -241,27 +241,17 @@ impl RuntimeDir {
         self.dir.join("daemon.json")
     }
 
-    /// Windows named pipe name: `\\.\pipe\kraken-<user>` for the default runtime directory,
-    /// with a hash of the directory appended for any other one (`KRAKEN_RUNTIME_DIR`). Pipes
-    /// are not files, so without it a private runtime directory (a test, a second daemon) would
-    /// meet the daemon of the default one, or fail to create the pipe while that one runs.
+    /// Windows named pipe name, `\\.\pipe\kraken-<user>`.
+    ///
+    /// The default directory has the plain per-user name. Any other directory
+    /// (`KRAKEN_RUNTIME_DIR`, a test's temporary one) gets a name of its own, so a private
+    /// daemon never answers on, or takes over, the person's pipe.
     pub fn pipe_name(&self) -> String {
-        let base = pipe_name_for(&current_user_name());
-        if self.is_default_dir() {
-            base
-        } else {
-            format!("{base}-{:016x}", dir_hash(&self.dir))
-        }
-    }
-
-    #[cfg(windows)]
-    fn is_default_dir(&self) -> bool {
-        windows_state_dir().is_ok_and(|d| same_dir(&d, &self.dir))
-    }
-
-    #[cfg(not(windows))]
-    fn is_default_dir(&self) -> bool {
-        false
+        pipe_name_in(
+            &current_user_name(),
+            &self.dir,
+            default_state_dir().as_deref(),
+        )
     }
 }
 
@@ -280,12 +270,24 @@ fn with_advice(e: IpcError, var: &str, value: &Path, tmpdir: Option<&Path>) -> I
     }
 }
 
-/// Two spellings of one directory on Windows: case and separators do not matter.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn same_dir(a: &Path, b: &Path) -> bool {
-    folded(a) == folded(b)
+/// The pipe name for `user` whose runtime directory is `dir`: the plain name when `dir` is the
+/// platform default `default`, else the plain name and a hash of `dir`.
+pub fn pipe_name_in(user: &str, dir: &Path, default: Option<&Path>) -> String {
+    let plain = pipe_name_for(user);
+    if default.is_some_and(|d| folded(d) == folded(dir)) {
+        return plain;
+    }
+    // FNV-1a: stable across builds, so a `kraken` and a `krakend` of different builds agree.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in folded(dir).bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{plain}-{h:016x}")
 }
 
+/// A directory's spelling with case, separators and a trailing separator folded, as Windows
+/// compares them.
 fn folded(p: &Path) -> String {
     p.to_string_lossy()
         .replace('/', "\\")
@@ -293,12 +295,17 @@ fn folded(p: &Path) -> String {
         .to_lowercase()
 }
 
-/// A stable 64-bit FNV-1a hash of the directory's spelling (case and separators folded), the
-/// same in every process and every build.
-fn dir_hash(dir: &Path) -> u64 {
-    folded(dir).bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
+/// The platform's default state directory on Windows (`%LOCALAPPDATA%\kraken\run`); `None`
+/// elsewhere, where the pipe name is not used.
+fn default_state_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        windows_state_dir().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 /// Formats the pipe name for a user.
@@ -492,6 +499,11 @@ mod tests {
     }
 
     #[test]
+    fn pipe_name_sanitised() {
+        assert_eq!(pipe_name_for("a b\\c"), r"\\.\pipe\kraken-a_b_c");
+    }
+
+    #[test]
     fn private_runtime_dirs_get_their_own_pipe() {
         let a = RuntimeDir {
             dir: PathBuf::from(r"C:\T\a"),
@@ -509,9 +521,25 @@ mod tests {
         assert_ne!(a.pipe_name(), b.pipe_name());
         assert!(a.pipe_name().starts_with(r"\\.\pipe\kraken-"));
     }
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    use super::*;
 
     #[test]
-    fn pipe_name_sanitised() {
-        assert_eq!(pipe_name_for("a b\\c"), r"\\.\pipe\kraken-a_b_c");
+    fn a_private_runtime_dir_gets_a_pipe_of_its_own() {
+        let default = Path::new(r"C:\Users\J\AppData\Local\kraken\run");
+        assert_eq!(
+            pipe_name_in("Jürgen Müller", default, Some(default)),
+            r"\\.\pipe\kraken-J_rgen_M_ller"
+        );
+        let a = pipe_name_in("j", Path::new(r"C:\t\a"), Some(default));
+        let b = pipe_name_in("j", Path::new(r"C:\t\b"), Some(default));
+        assert_ne!(a, b);
+        assert!(a.starts_with(r"\\.\pipe\kraken-j-"), "{a}");
+        // Windows paths are case-insensitive: one directory, one pipe.
+        assert_eq!(a, pipe_name_in("j", Path::new(r"C:\T\A"), Some(default)));
+        assert_eq!(a, pipe_name_in("j", Path::new(r"C:\t\a"), None));
     }
 }

@@ -319,6 +319,7 @@ impl Bridge {
     fn command(&self, args: &[String]) -> Command {
         let mut c = Command::new(&self.program);
         c.args(args);
+        crate::process::hide_console(&mut c);
         if let Some(dir) = &*lock(&self.cwd) {
             c.current_dir(dir);
         }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandKind, CommandSpec, Permission};
 use crate::context::CallContext;
+use crate::mutate::PROPOSAL_NEXT_STEP;
 use crate::session::Session;
 use crate::views::{MutationOutput, MutationStatus};
 
@@ -106,6 +107,9 @@ pub struct ApplyEditsOut {
     pub proposed: u32,
     /// Edits refused.
     pub rejected: u32,
+    /// When edits became proposals: who can accept them, and how.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<String>,
 }
 
 /// Applies several edits.
@@ -228,6 +232,7 @@ impl Command for ApplyEdits {
             applied: 0,
             proposed: 0,
             rejected: 0,
+            next_step: None,
         };
         for (i, edit) in args.edits.into_iter().enumerate() {
             if ctx.cancel.is_cancelled() {
@@ -246,12 +251,17 @@ impl Command for ApplyEdits {
                     } else {
                         out.applied += 1;
                     }
+                    // The next step is the same for every proposal: said once, below.
+                    let reason = m.reason.map(|r| match r.split_once(PROPOSAL_NEXT_STEP) {
+                        Some((why, _)) => why.to_string(),
+                        None => r,
+                    });
                     BulkItemResult {
                         index,
                         outcome,
                         entry_id: m.entry_id,
                         proposal_id: m.proposal_id,
-                        reason: m.reason,
+                        reason,
                     }
                 }
                 Err(e) => {
@@ -266,6 +276,18 @@ impl Command for ApplyEdits {
                 }
             };
             out.results.push(item);
+        }
+        if out.proposed > 0 {
+            let dir = s
+                .project()
+                .map(|p| p.dir().display().to_string())
+                .unwrap_or_default();
+            out.next_step = Some(format!(
+                "{} edits wait as proposals for a person: tell them to accept them in the KRAKEN \
+                 window (Proposals tab) or with `kraken proposal-accept --id N --project \"{dir}\"` \
+                 for each `proposal_id`; agents cannot accept proposals",
+                out.proposed
+            ));
         }
         Ok(out)
     }

@@ -4,13 +4,49 @@ KRAKEN can act as an [MCP](https://modelcontextprotocol.io/) server. An MCP-capa
 
 The server is `kraken mcp`. It talks over standard input and output, so the agent starts it for you. Make sure `kraken` is on your `PATH` and that you have a project (see [Getting started](getting-started.md)).
 
-## Claude Code
+## Use KRAKEN from Claude Code
+
+Claude Code starts `kraken mcp` itself, from whatever folder you run `claude` in, and talks to it over standard input and output. Pick one of two set-ups.
+
+**Bound to one project** (recommended). You create the project, the agent works in it and cannot open other files:
 
 ```sh
-claude mcp add kraken -- kraken mcp --project ~/kraken-projects/demo
+kraken project-create --binary ~/re/app.exe --project-dir ~/re/app.kraken
+claude mcp add --scope user kraken -- kraken mcp --project ~/re/app.kraken
 ```
 
-Restart your session if it is already running, then ask something like "list the functions in the binary and suggest names for the unnamed ones".
+**Any program.** The agent opens files itself with `project_create` or `project_open`, and Claude Code shows you an approval form for each one (and for every other command marked dangerous, such as `patch_export`):
+
+```sh
+claude mcp add --scope user kraken -- kraken mcp
+```
+
+`claude -p` (headless) has nobody to show the form to and cancels it. For scripted runs, allow the commands you want in advance; nothing else is allowed by it, and the agent still cannot open files in hidden folders of your home directory:
+
+```sh
+claude mcp add --scope user kraken -- kraken mcp --allow project_create,project_open,patch_export
+```
+
+`--allow` applies when the server holds its own session. When the KRAKEN window (or `krakend`) is already running, `kraken mcp` joins it and the approvals appear in the window instead, or in `kraken daemon approvals`.
+
+On **Windows**, in PowerShell, with the `bin` folder of the KRAKEN zip on your `Path`:
+
+```powershell
+kraken project-create --binary "$HOME\re\app.exe" --project-dir "$HOME\re\app.kraken"
+claude mcp add --scope user kraken -- kraken mcp --project "$HOME\re\app.kraken"
+```
+
+`kraken.exe` is a real executable, so it needs no `cmd /c` in front (that is only for `.cmd` scripts such as `npx`). A terminal or Claude Code started before you changed `Path` does not see the change: restart it, or give the full path, `claude mcp add --scope user kraken -- "C:\Tools\kraken\bin\kraken.exe" mcp`. Paths with spaces and non-ASCII characters work; quote them in the shell.
+
+Then start `claude` and ask, for example: "explain what main does", "find the function that checks the serial number and name it", "patch it so the check always passes and export the patched exe to ~/re/app-patched.exe". `/mcp` in Claude Code shows whether the server is connected; `/mcp__kraken__getting-started` starts with an overview of the program.
+
+What an agent should know, and the server tells it in its instructions:
+
+- **Long work is a job.** `analyze`, `rebuild` and some exports return a `job_id` at once; `job_await` waits (30 s by default, longer with `timeout_ms`) and sends progress while it waits. If it returns `timed_out: true`, call it again.
+- **Edits that overwrite something become proposals.** The answer says `proposed`, gives a `proposal_id` and the next step. The agent cannot accept proposals; you do, in the window's Proposals tab or with `kraken proposal-accept --id N --project DIR` (`kraken proposals-list --project DIR` shows them all).
+- **Undo a whole session** with `kraken undo-run --run-id RUN --project DIR`; `kraken history --project DIR` shows the run id of each change.
+
+To check the server by hand: `kraken mcp --project DIR` reads JSON-RPC on standard input, writes only JSON-RPC to standard output and logs to standard error (`RUST_LOG=debug` for more).
 
 ## Codex CLI
 
@@ -86,8 +122,8 @@ Two commands are made for agents:
 
 - **Reading is free.** Listing, decompiling and inspecting are always allowed.
 - **Additive edits apply at once.** Naming a symbol that still has a default name, or adding a comment, is applied and logged as the agent's work.
-- **Other edits become proposals.** If the agent would overwrite something, or exceeds its per-run cap, the result says `proposed` and nothing changes until you run `kraken proposal-accept`. Agents cannot accept or reject proposals.
-- **Dangerous commands always ask.** In the default mode (the server holds the session itself) the client must support MCP elicitation so KRAKEN can show you a prompt; if it cannot, the command is denied. With `--daemon` the daemon asks you in the KRAKEN window or through `kraken daemon approvals`, because the MCP server runs under the agent's control and cannot vouch for you.
+- **Other edits become proposals.** If the agent would overwrite something, or exceeds its per-run cap, the result says `proposed`, with the proposal's id and the command that accepts it, and nothing changes until you accept it in the Proposals tab or run `kraken proposal-accept --id N --project DIR`. Agents cannot accept or reject proposals.
+- **Dangerous commands always ask.** In the default mode (the server holds the session itself) the client must support MCP elicitation so KRAKEN can show you a form: as a request from the server for older clients, or as an `input_required` answer the client retries with your decision for clients on the stateless protocol revision (2026-07-28, current Claude Code). If it cannot, the command is denied, unless you allowed it in advance with `kraken mcp --allow <commands>`. With `--daemon` the daemon asks you in the KRAKEN window or through `kraken daemon approvals`, because the MCP server runs under the agent's control and cannot vouch for you.
 - **Opening a project asks too.** `project_create` and `project_open` need your approval when an agent calls them, and are refused for files in hidden directories of your home directory. `kraken mcp --project DIR` binds the server to a project you chose and leaves both tools out.
 - **Everything can be undone.** `kraken undo-run` reverses a whole agent run. Each connection has its own run id.
 

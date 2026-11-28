@@ -6,9 +6,14 @@ use rmcp::transport::{ConfigureCommandExt, TokioChildProcess};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn kraken_mcp_serves_the_registry_over_stdio() {
+    // Never the real daemon: a private runtime dir, and no daemon at all.
+    let rt = tempfile::tempdir().expect("runtime dir");
     let transport = TokioChildProcess::new(
         tokio::process::Command::new(env!("CARGO_BIN_EXE_kraken")).configure(|c| {
-            c.arg("mcp").env_remove("KRAKEN_PROJECT");
+            c.arg("mcp")
+                .env("KRAKEN_RUNTIME_DIR", rt.path())
+                .env("KRAKEN_NO_DAEMON", "1")
+                .env_remove("KRAKEN_PROJECT");
         }),
     )
     .expect("spawn kraken mcp");

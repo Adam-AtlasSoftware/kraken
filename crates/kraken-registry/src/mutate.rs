@@ -217,6 +217,20 @@ pub(crate) async fn submit_vetted(
     submit_inner(s, ctx, op, None, effective_run(ctx), Some(reason)).await
 }
 
+/// Where [`proposal_next_step`] starts in a reason.
+pub(crate) const PROPOSAL_NEXT_STEP: &str = ". Proposal ";
+
+/// The reason an agent gets back for a proposal, with what happens next: agents cannot accept
+/// proposals, so it says who can and with which command.
+pub(crate) fn proposal_next_step(reason: &str, id: u64, project_dir: &std::path::Path) -> String {
+    format!(
+        "{reason}{PROPOSAL_NEXT_STEP}{id} waits for a person: tell them to accept it in the KRAKEN \
+         window (Proposals tab) or with `kraken proposal-accept --id {id} --project \"{}\"` \
+         (`kraken proposals-list --project ...` lists all); agents cannot accept proposals",
+        project_dir.display()
+    )
+}
+
 async fn submit_inner(
     s: &Session,
     ctx: &CallContext,
@@ -301,12 +315,7 @@ async fn submit_inner(
             proposal_id: Some(id.0),
             key,
             versions: BTreeMap::new(),
-            reason: Some(format!(
-                "{reason}. Nothing changed yet: the person accepts it with `kraken \
-                 proposal-accept --id {0}` or rejects it with `kraken proposal-reject --id {0}` \
-                 (or in the Proposals tab)",
-                id.0
-            )),
+            reason: Some(proposal_next_step(&reason, id.0, project.dir())),
         }),
         Appended::Entry { id, version } => {
             if is_agent && let Some(k) = &quota_key {

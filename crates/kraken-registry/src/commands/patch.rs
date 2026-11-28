@@ -799,10 +799,12 @@ impl Command for PatchExport {
              `output_path`. Each patch's address is mapped to a file offset through the binary's \
              segments and the recorded original bytes are checked first, so a patch that does not \
              line up is refused rather than corrupting the file; the original binary is never \
-             touched. A PE file also gets its loader fix-ups (relocations, section sizes, \
-             signature, checksum), listed in `fixes`. Always asks for approval: an agent whose \
-             client cannot ask the person is refused and should ask them to run \
-             `kraken patch-export`.\n\
+             touched. The copy keeps the original's executable permission. A PE file also gets \
+             its loader fix-ups (relocations, section sizes, signature, checksum), listed in \
+             `fixes`. Always asks for approval: an agent whose client cannot ask the person is \
+             refused and should ask them to run `kraken patch-export`. Give `output_path` as an \
+             absolute path: a relative one is taken relative to the project directory, not to \
+             the agent's working directory.\n\
              Example: patch_export {\"output_path\": \"patched.bin\", \"overwrite\": true}",
         )
         .details(
@@ -812,8 +814,7 @@ impl Command for PatchExport {
              caves), an Authenticode certificate table is dropped and the checksum recomputed. \
              Addresses map through ELF program headers or PE/Mach-O sections. The file's own \
              virtual addresses are tried first, then the native engine's PIE load base. With no \
-             patches the output is a byte-for-byte copy. A relative `output_path` is taken \
-             relative to the project directory.",
+             patches the output is a byte-for-byte copy.",
         )
     }
 
@@ -872,10 +873,27 @@ fn export(
     }
     let exported = export_project_patches(binary, patches, engine_base, true)?;
     let (patched, applied) = (&exported.bytes, &exported.applied);
+    // A missing output folder is made: the caller named the file, and an agent may not be able
+    // to create folders itself.
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| {
+            ProtoError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "cannot create the folder {} for output_path: {e}; choose an output_path in \
+                     a folder you can write to",
+                    parent.display()
+                ),
+            )
+        })?;
+    }
     fs::write(out, patched).map_err(|e| {
         ProtoError::new(
-            ErrorCode::Internal,
-            format!("cannot write {}: {e}", out.display()),
+            ErrorCode::InvalidArgument,
+            format!(
+                "cannot write {}: {e}; choose an output_path in a folder you can write to",
+                out.display()
+            ),
         )
     })?;
     copy_executable_bit(binary, out);

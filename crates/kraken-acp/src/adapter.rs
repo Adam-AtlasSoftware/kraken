@@ -189,11 +189,25 @@ async fn run_install(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        // No console window flashing up from the GUI (see `process::hide_console`).
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     // Only what npm needs: a home for its logs, proxies and certificates. No tokens.
     for key in [
         "HOME",
         "USERPROFILE",
         "SYSTEMROOT",
+        // Windows: `npm.cmd` runs under cmd.exe, and npm keeps its prefix and cache under the
+        // profile folders; without these it fails before it reads the lockfile.
+        "COMSPEC",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "WINDIR",
+        "SYSTEMDRIVE",
         "TMPDIR",
         "TEMP",
         "TMP",

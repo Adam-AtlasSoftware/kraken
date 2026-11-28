@@ -506,6 +506,14 @@ pub fn build_cli(registry: &Registry) -> Command {
                     .help("Route the commands through krakend (started on demand)"),
             )
             .arg(
+                Arg::new("allow")
+                    .long("allow")
+                    .value_name("COMMANDS")
+                    .value_delimiter(',')
+                    .action(ArgAction::Append)
+                    .help("Dangerous commands the agent may run without asking, comma-separated (e.g. project_create,project_open). For clients that cannot show an approval form, such as `claude -p`; the path policy for agents still applies"),
+            )
+            .arg(
                 Arg::new("run-id")
                     .long("run-id")
                     .value_name("ID")
@@ -1249,9 +1257,17 @@ async fn run_mcp(env: &CliEnv, sm: &ArgMatches, json_out: bool, err: &mut dyn Wr
         .or_else(|| env.var("KRAKEN_PROJECT"));
     // A project chosen on the command line binds the server to it (no project_create or
     // project_open for the agent to point the engine elsewhere).
+    let allowed: Vec<String> = sm
+        .get_many::<String>("allow")
+        .map(|v| v.map(|c| c.trim().replace('-', "_")).collect())
+        .unwrap_or_default();
+    if let Err(e) = check_allowed(&env.registry, &allowed) {
+        return fail(&e, json_out, err);
+    }
     let options = McpOptions {
         bound_project: project.is_some(),
         run_id: sm.get_one::<String>("run-id").cloned(),
+        allowed,
         ..McpOptions::default()
     };
     if sm.get_flag("daemon") {
@@ -1265,6 +1281,14 @@ async fn run_mcp(env: &CliEnv, sm: &ArgMatches, json_out: bool, err: &mut dyn Wr
         && let Ok(Some(client)) = auto.connect_running(ClientKind::Mcp).await
     {
         tracing::info!("krakend is running; serving MCP through it");
+        if !options.allowed.is_empty() {
+            emit(
+                err,
+                "warning: krakend is running, so `kraken mcp` serves through it and --allow does \
+                 not apply: approvals appear in the KRAKEN window and in `kraken daemon \
+                 approvals` (use --no-daemon to keep a session of its own)\n",
+            );
+        }
         return run_mcp_with_client(env, Arc::new(client), project, options, json_out, err).await;
     }
     let session = env.new_session();
@@ -1280,6 +1304,19 @@ async fn run_mcp(env: &CliEnv, sm: &ArgMatches, json_out: bool, err: &mut dyn Wr
     let result = serve_stdio(server).await;
     env.factory.shutdown().await;
     finish_mcp(result, json_out, err)
+}
+
+/// `kraken mcp --allow` names commands of the registry.
+fn check_allowed(registry: &Registry, allowed: &[String]) -> Result<(), ProtoError> {
+    for name in allowed {
+        if registry.get(name).is_none() {
+            return Err(ProtoError::new(
+                ErrorCode::InvalidArgument,
+                format!("--allow: there is no command `{name}`; `kraken commands` lists them"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn finish_mcp(

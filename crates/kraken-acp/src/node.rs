@@ -283,6 +283,7 @@ fn capture(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    crate::process::hide_console(&mut cmd);
     if let Some(p) = path_env {
         cmd.env("PATH", p);
     }

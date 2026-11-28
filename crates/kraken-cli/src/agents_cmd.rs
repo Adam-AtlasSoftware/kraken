@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use clap::ArgMatches;
 use kraken_acp::{
     AcpError, AcpEvent, AcpHost, AgentPaths, AgentProfile, AgentSetup, AgentStatus, AllowAll,
-    DenyAll, HostConfig, McpServerConfig, NodeRuntime, NoticeStore, PermissionDecision,
-    PermissionHandler, PermissionPolicy, PermissionRequest, Platform, Resolver, TurnEnd,
-    WARNING_TEXT, WARNING_TITLE, config_dir_with, install_adapter, load_catalogue, report,
+    HostConfig, McpServerConfig, NodeRuntime, NoticeStore, PermissionDecision, PermissionHandler,
+    PermissionPolicy, PermissionRequest, Platform, Resolver, TurnEnd, WARNING_TEXT, WARNING_TITLE,
+    config_dir_with, install_adapter, load_catalogue, report,
 };
 use kraken_host::provision::{HttpsFetcher, Progress};
 use kraken_proto::{ErrorCode, ProtoError};
@@ -310,6 +310,38 @@ pub(crate) fn show_notice_once(env: &CliEnv, err: &mut dyn Write) {
     }
 }
 
+/// Without a terminal: KRAKEN's own read-only tools are allowed (the registry guards them, and
+/// refusing a harmless query only makes the agent report that the person said no); every other
+/// request is declined with a note on stderr.
+struct ReadsOnly {
+    registry: Arc<kraken_registry::Registry>,
+}
+
+/// True when the permission request is for a KRAKEN tool that only reads.
+fn kraken_read_only(registry: &kraken_registry::Registry, title: &str) -> bool {
+    let (name, kraken) = kraken_assist::classify_tool(title);
+    kraken
+        && registry.get(&name).is_some_and(|e| {
+            e.spec().kind == kraken_registry::CommandKind::Query
+                && e.spec().permission == kraken_registry::Permission::Safe
+        })
+}
+
+#[async_trait]
+impl PermissionHandler for ReadsOnly {
+    async fn decide(&self, request: &PermissionRequest) -> PermissionDecision {
+        if kraken_read_only(&self.registry, &request.title) {
+            return request.allow();
+        }
+        eprintln!(
+            "agent asks: {} -- declined (no terminal to ask on; --auto-approve allows every \
+             request)",
+            request.title
+        );
+        request.reject()
+    }
+}
+
 /// Asks on the terminal. Without a terminal it declines.
 struct TerminalPermission;
 
@@ -462,7 +494,9 @@ async fn run_agent(
     } else if std::io::stdin().is_terminal() {
         Arc::new(TerminalPermission)
     } else {
-        Arc::new(DenyAll)
+        Arc::new(ReadsOnly {
+            registry: env.registry.clone(),
+        })
     });
     let host_err = |e: AcpError| {
         let code = match e {
@@ -516,5 +550,21 @@ async fn run_agent(
             }
             Err(pe)
         }
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn without_a_terminal_only_krakens_read_only_tools_are_allowed() {
+        let r = kraken_registry::Registry::standard();
+        assert!(kraken_read_only(&r, "mcp__kraken__list_functions"));
+        assert!(kraken_read_only(&r, "mcp__kraken__decompile"));
+        assert!(!kraken_read_only(&r, "mcp__kraken__rename_symbol"));
+        assert!(!kraken_read_only(&r, "mcp__kraken__patch_export"));
+        assert!(!kraken_read_only(&r, "Bash"));
+        assert!(!kraken_read_only(&r, "mcp__other__list_functions"));
     }
 }

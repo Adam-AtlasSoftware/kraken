@@ -11,7 +11,12 @@
 //! - Results: JSON text content plus `structuredContent`; failures are `isError` results whose
 //!   text is the `ProtoError` JSON.
 //! - Dangerous commands: approved through MCP elicitation when the client declared the
-//!   capability, denied with an explanation otherwise (decision 77).
+//!   capability, denied with an explanation otherwise (decision 77). A client on a stateless
+//!   protocol revision (2026-07-28 and later, as current Claude Code) cannot take a request from
+//!   the server: it gets an `input_required` result with the form and retries the call with the
+//!   person's answer. Commands named with `kraken mcp --allow` run without asking.
+//! - Results drop what only a window needs (the decompiler's per-span `tokens`), and schemas
+//!   carry only the `format` values JSON Schema defines.
 //! - Where commands run is a [`CommandBackend`](kraken_host::backend::CommandBackend). By default
 //!   ([`KrakenMcp::new`]) the session lives in the server process (0.1b keeps this default);
 //!   [`KrakenMcp::with_backend`] with a `DaemonBackend` sends the commands to `krakend` instead
