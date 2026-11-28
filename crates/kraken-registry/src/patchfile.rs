@@ -12,6 +12,9 @@ use std::fmt;
 use kraken_proto::PatchKind;
 use object::read::{Object, ObjectSegment};
 
+pub use crate::pefix::FixEvent;
+use crate::pefix::{self, Changed};
+
 /// Load base Ghidra and the native engine give a position-independent executable; tried when a
 /// patch address does not sit at the file's own virtual addresses.
 pub const PIE_BASE: u64 = 0x100000;
@@ -48,6 +51,8 @@ pub enum PatchError {
     /// No load base lined every patch up with the file (unmapped address, or the bytes there did
     /// not match what the patch recorded).
     NoMapping(String),
+    /// The patched PE file could not be fixed up to run as patched (see [`crate::pefix`]).
+    Unfixable(String),
 }
 
 impl fmt::Display for PatchError {
@@ -59,7 +64,7 @@ impl fmt::Display for PatchError {
                     "the binary is not an object file patches can be mapped onto: {m}"
                 )
             }
-            PatchError::NoMapping(m) => write!(f, "{m}"),
+            PatchError::NoMapping(m) | PatchError::Unfixable(m) => write!(f, "{m}"),
         }
     }
 }
@@ -155,6 +160,18 @@ pub fn patch_file_bytes(
     patch_file_bytes_at(image, patches, None)
 }
 
+/// A patched copy of the project's binary and what went into it.
+#[derive(Debug, Clone)]
+pub struct Exported {
+    /// The patched file.
+    pub bytes: Vec<u8>,
+    /// Where each patch landed, address patches by address, then offset patches.
+    pub applied: Vec<AppliedPatch>,
+    /// What the export changed besides the patches (PE relocation entries, section sizes, the
+    /// signature) and what it noticed (Control Flow Guard); see [`crate::pefix`].
+    pub fixes: Vec<FixEvent>,
+}
+
 /// Reads the project's `binary` and applies the project's byte patches for a program the engine
 /// loaded at `engine_base`. The one path both `patch_export` and the patched emulator copy use:
 /// errors are already protocol errors (`not_found` for an unreadable binary, `unsupported` for a
@@ -164,6 +181,60 @@ pub fn apply_project_patches(
     patches: &[kraken_model::Patch],
     engine_base: u64,
 ) -> Result<(Vec<u8>, Vec<AppliedPatch>), kraken_proto::ProtoError> {
+    export_project_patches(binary, patches, engine_base, false).map(|e| (e.bytes, e.applied))
+}
+
+/// [`apply_project_patches`] with the fix-ups it made. `truncate_signature` also cuts a PE
+/// file's certificate table off the end of the file (its directory entry is always cleared), so
+/// the file size changes: `patch_export` does, a patch file (which cannot shrink a file) does not.
+pub fn export_project_patches(
+    binary: &std::path::Path,
+    patches: &[kraken_model::Patch],
+    engine_base: u64,
+    truncate_signature: bool,
+) -> Result<Exported, kraken_proto::ProtoError> {
+    let (image, mut out, applied) = write_project_patches(binary, patches, engine_base)?;
+    let fixes = finish(&image, &mut out, &applied, truncate_signature)
+        .map_err(|m| kraken_proto::ProtoError::new(kraken_proto::ErrorCode::InvalidArgument, m))?;
+    Ok(Exported {
+        bytes: out,
+        applied,
+        fixes,
+    })
+}
+
+/// What `patch_lint` reports from the file: [`image_findings`] of an export of `patches`. A
+/// patch that does not line up fails as the export does; a PE fix-up the export would refuse
+/// is a finding (`export_refused`), so the other findings still show.
+pub fn lint_project_patches(
+    binary: &std::path::Path,
+    patches: &[kraken_model::Patch],
+    engine_base: u64,
+) -> Result<Vec<ImageFinding>, kraken_proto::ProtoError> {
+    let (image, mut out, applied) = write_project_patches(binary, patches, engine_base)?;
+    Ok(match finish(&image, &mut out, &applied, false) {
+        Ok(fixes) => image_findings(&image, &applied, &fixes),
+        Err(why) => {
+            let mut f = image_findings(&image, &applied, &[]);
+            f.push(ImageFinding {
+                kind: "export_refused",
+                severity: "warning",
+                address: None,
+                message: why,
+            });
+            f
+        }
+    })
+}
+
+/// The project's binary and a copy with `patches` written into it, nothing fixed up yet.
+type Written = (Vec<u8>, Vec<u8>, Vec<AppliedPatch>);
+
+fn write_project_patches(
+    binary: &std::path::Path,
+    patches: &[kraken_model::Patch],
+    engine_base: u64,
+) -> Result<Written, kraken_proto::ProtoError> {
     use kraken_proto::{ErrorCode, ProtoError};
     let image = std::fs::read(binary).map_err(|e| {
         ProtoError::new(
@@ -194,14 +265,11 @@ pub fn apply_project_patches(
         .iter()
         .filter(|p| p.kind == PatchKind::Offset)
         .collect();
-    let (mut out, mut applied) = patch_file_bytes_at(&image, &file_patches, Some(engine_base))
-        .map_err(|e| match e {
+    let (mut out, mut applied) =
+        write_patches(&image, &file_patches, Some(engine_base)).map_err(|e| match e {
             PatchError::NotAnObject(_) => ProtoError::new(ErrorCode::Unsupported, e.to_string()),
-            PatchError::NoMapping(_) => ProtoError::new(ErrorCode::InvalidArgument, e.to_string()),
+            _ => ProtoError::new(ErrorCode::InvalidArgument, e.to_string()),
         })?;
-    if by_offset.is_empty() {
-        return Ok((out, applied));
-    }
     // Checked against the unpatched file, so an offset patch cannot be fooled by an address one.
     let mut taken: Vec<(u64, u64)> = applied
         .iter()
@@ -249,11 +317,45 @@ pub fn apply_project_patches(
             len: p.replacement.len(),
         });
     }
-    if let Some(h) = pe_headers(&out) {
-        let sum = pe_checksum_of(&out, h.checksum_off);
+    Ok((image, out, applied))
+}
+
+/// The format-specific work after the patches are written: for a PE file the fix-ups of
+/// [`crate::pefix`], the signature and the checksum. Nothing for an unpatched copy.
+fn finish(
+    image: &[u8],
+    out: &mut Vec<u8>,
+    applied: &[AppliedPatch],
+    truncate_signature: bool,
+) -> Result<Vec<FixEvent>, String> {
+    if applied.is_empty() || pe_headers(out).is_none() {
+        return Ok(Vec::new());
+    }
+    let changed: Vec<Changed> = applied
+        .iter()
+        .map(|a| Changed {
+            offset: a.file_offset,
+            len: a.len as u64,
+            address: a.address,
+        })
+        .collect();
+    let mut fixes = pefix::fix_up(image, out, &changed).map_err(|e| e.0)?;
+    fixes.extend(pefix::cfg_findings(image, out, &changed));
+    if pefix::strip_signature(out, truncate_signature) {
+        fixes.push(FixEvent {
+            kind: "signature_removed",
+            address: None,
+            message: "the file was signed (Authenticode); any patch breaks the signature, so the \
+                      certificate table is dropped and the copy is unsigned. Sign it again if it \
+                      has to be signed"
+                .into(),
+        });
+    }
+    if let Some(h) = pe_headers(out) {
+        let sum = pe_checksum_of(out, h.checksum_off);
         out[h.checksum_off..h.checksum_off + 4].copy_from_slice(&sum.to_le_bytes());
     }
-    Ok((out, applied))
+    Ok(fixes)
 }
 
 /// The file offset a patch lands on when `image` is patched at `engine_base`, whichever kind it
@@ -289,8 +391,20 @@ pub fn file_range_of(
 }
 
 /// [`patch_file_bytes`] for a program the engine reports loaded at `engine_base` (its image
-/// base): the shift from the file's lowest loaded address to it is tried first.
+/// base): the shift from the file's lowest loaded address to it is tried first. A PE file gets
+/// the fix-ups an export makes (relocations, section sizes, signature, checksum).
 pub fn patch_file_bytes_at(
+    image: &[u8],
+    patches: &[FilePatch],
+    engine_base: Option<u64>,
+) -> Result<(Vec<u8>, Vec<AppliedPatch>), PatchError> {
+    let (mut out, applied) = write_patches(image, patches, engine_base)?;
+    finish(image, &mut out, &applied, false).map_err(PatchError::Unfixable)?;
+    Ok((out, applied))
+}
+
+/// Writes `patches` into a copy of `image`, nothing else.
+fn write_patches(
     image: &[u8],
     patches: &[FilePatch],
     engine_base: Option<u64>,
@@ -338,10 +452,6 @@ pub fn patch_file_bytes_at(
         out[off..off + p.replacement.len()].copy_from_slice(&p.replacement);
     }
     applied.sort_by_key(|a| a.address);
-    if let Some(h) = pe_headers(&out) {
-        let sum = pe_checksum_of(&out, h.checksum_off);
-        out[h.checksum_off..h.checksum_off + 4].copy_from_slice(&sum.to_le_bytes());
-    }
     Ok((out, applied))
 }
 
@@ -353,16 +463,10 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// The parts of a PE file's headers the checksum and the lint need.
+/// Where a PE file keeps its checksum.
 struct PeHeaders {
     /// File offset of the optional header's `CheckSum` field.
     checksum_off: usize,
-    /// File offset of the data directory table.
-    dirs_off: usize,
-    /// Entries in it.
-    dirs: usize,
-    /// Sections as (virtual address, virtual size, raw offset, raw size).
-    sections: Vec<(u32, u32, u32, u32)>,
 }
 
 fn pe_headers(image: &[u8]) -> Option<PeHeaders> {
@@ -373,48 +477,14 @@ fn pe_headers(image: &[u8]) -> Option<PeHeaders> {
     if image.get(nt..nt + 4)? != b"PE\0\0" {
         return None;
     }
-    let sections = le16(image, nt + 6)? as usize;
-    let opt_size = le16(image, nt + 20)? as usize;
     let opt = nt + 24;
-    let dirs_off = opt
-        + match le16(image, opt)? {
-            0x10b => 96,
-            0x20b => 112,
-            _ => return None,
-        };
-    let dirs = (le32(image, dirs_off - 4)? as usize).min(16);
-    let mut table = Vec::new();
-    for i in 0..sections {
-        let at = opt + opt_size + i * 40;
-        table.push((
-            le32(image, at + 12)?,
-            le32(image, at + 8)?,
-            le32(image, at + 20)?,
-            le32(image, at + 16)?,
-        ));
+    match le16(image, opt)? {
+        0x10b | 0x20b => {}
+        _ => return None,
     }
     Some(PeHeaders {
         checksum_off: opt + 64,
-        dirs_off,
-        dirs,
-        sections: table,
     })
-}
-
-impl PeHeaders {
-    fn dir(&self, image: &[u8], index: usize) -> Option<(u32, u32)> {
-        if index >= self.dirs {
-            return None;
-        }
-        let at = self.dirs_off + index * 8;
-        Some((le32(image, at)?, le32(image, at + 4)?)).filter(|&(a, s)| a != 0 && s != 0)
-    }
-
-    fn rva_to_offset(&self, rva: u32) -> Option<u32> {
-        self.sections.iter().find_map(|&(va, _, raw, rs)| {
-            (rva >= va && rva - va < rs).then(|| raw.saturating_add(rva - va))
-        })
-    }
 }
 
 /// The PE checksum of `image` as the Windows loader computes it: the 16-bit words summed with
@@ -449,49 +519,21 @@ pub fn pe_checksum_field(image: &[u8]) -> Option<std::ops::Range<usize>> {
 /// What a lint of the patched file found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageFinding {
-    /// `relocation`, `pe_checksum` or `signature`.
+    /// `relocation`, `relocation_added`, `section_grown`, `cfg`, `pe_checksum` or `signature`.
     pub kind: &'static str,
+    /// `warning` (the patch may not do what was meant, or something is lost) or `info` (the
+    /// export takes care of it).
+    pub severity: &'static str,
     /// The patch (its address) the finding is about, when it is about one.
     pub address: Option<u64>,
     /// Plain-language description.
     pub message: String,
 }
 
-/// File ranges the loader rewrites at load time: PE base relocations and ELF dynamic
-/// relocations, as (file offset, length, what it is).
-fn relocation_slots(image: &[u8]) -> Vec<(u64, u64, String)> {
-    use object::read::pe::RelocationBlockIterator;
+/// File ranges an ELF loader rewrites at load time (dynamic relocations), as (file offset,
+/// length, what it is). PE base relocations are handled by [`crate::pefix`].
+fn elf_relocation_slots(image: &[u8]) -> Vec<(u64, u64, String)> {
     let mut out = Vec::new();
-    if let Some(h) = pe_headers(image) {
-        let Some((rva, size)) = h.dir(image, 5) else {
-            return out;
-        };
-        let Some(off) = h.rva_to_offset(rva) else {
-            return out;
-        };
-        let end = (off as usize)
-            .saturating_add(size as usize)
-            .min(image.len());
-        let mut blocks = RelocationBlockIterator::new(&image[(off as usize).min(end)..end]);
-        while let Ok(Some(block)) = blocks.next() {
-            for r in block {
-                let len = match r.typ.0 {
-                    3 => 4,
-                    10 => 8,
-                    1 | 2 => 2,
-                    _ => continue,
-                };
-                if let Some(at) = h.rva_to_offset(r.virtual_address) {
-                    out.push((
-                        u64::from(at),
-                        len,
-                        format!("a base relocation at RVA {:#x}", r.virtual_address),
-                    ));
-                }
-            }
-        }
-        return out;
-    }
     let (Ok(file), Ok(segs)) = (object::File::parse(image), segments(image)) else {
         return out;
     };
@@ -511,17 +553,24 @@ fn relocation_slots(image: &[u8]) -> Vec<(u64, u64, String)> {
     out
 }
 
-/// Warnings about patches `applied` to `image` that the bytes alone show: patches over a slot
-/// the loader rewrites, and for a PE file the checksum and any Authenticode signature.
-pub fn image_findings(image: &[u8], applied: &[AppliedPatch]) -> Vec<ImageFinding> {
+/// What the patches `applied` to `image` run into, from the bytes alone: for an ELF file
+/// patches over a dynamic relocation; for a PE file what the export fixes up (`fixes`, from
+/// [`export_project_patches`]: relocation entries, grown sections, Control Flow Guard, the
+/// signature) and the checksum.
+pub fn image_findings(
+    image: &[u8],
+    applied: &[AppliedPatch],
+    fixes: &[FixEvent],
+) -> Vec<ImageFinding> {
     let mut out = Vec::new();
-    let slots = relocation_slots(image);
+    let slots = elf_relocation_slots(image);
     for a in applied {
         let (lo, hi) = (a.file_offset, a.file_offset + a.len as u64);
         for (at, len, what) in &slots {
             if lo < at + len && *at < hi {
                 out.push(ImageFinding {
                     kind: "relocation",
+                    severity: "warning",
                     address: Some(a.address),
                     message: format!(
                         "the patch at {:#x} overlaps {what}: the loader overwrites those bytes \
@@ -533,36 +582,44 @@ pub fn image_findings(image: &[u8], applied: &[AppliedPatch]) -> Vec<ImageFindin
             }
         }
     }
+    for f in fixes {
+        let (kind, severity) = match f.kind {
+            "relocation_disabled" => ("relocation", "warning"),
+            "relocation_kept" => ("relocation", "info"),
+            "relocation_added" => ("relocation_added", "info"),
+            "section_grown" => ("section_grown", "info"),
+            "cfg" => ("cfg", "warning"),
+            "signature_removed" => ("signature", "warning"),
+            _ => continue,
+        };
+        out.push(ImageFinding {
+            kind,
+            severity,
+            address: f.address,
+            message: f.message.clone(),
+        });
+    }
     if let Some(h) = pe_headers(image)
         && !applied.is_empty()
+        && let Some(stored) = le32(image, h.checksum_off).filter(|&c| c != 0)
     {
-        if let Some(stored) = le32(image, h.checksum_off).filter(|&c| c != 0) {
-            let right = pe_checksum_of(image, h.checksum_off);
-            out.push(ImageFinding {
-                kind: "pe_checksum",
-                address: None,
-                message: if stored == right {
-                    format!(
-                        "the PE checksum ({stored:#x}) is set and goes stale with any patch; \
-                         patch_export recomputes it"
-                    )
-                } else {
-                    format!(
-                        "the PE checksum field ({stored:#x}) is set but already wrong \
-                         (expected {right:#x}); patch_export writes the right one"
-                    )
-                },
-            });
-        }
-        if h.dir(image, 4).is_some() {
-            out.push(ImageFinding {
-                kind: "signature",
-                address: None,
-                message: "the file carries an Authenticode signature; any patch invalidates it \
-                          (it is left in place, not stripped)"
-                    .into(),
-            });
-        }
+        let right = pe_checksum_of(image, h.checksum_off);
+        out.push(ImageFinding {
+            kind: "pe_checksum",
+            severity: "info",
+            address: None,
+            message: if stored == right {
+                format!(
+                    "the PE checksum ({stored:#x}) is set and goes stale with any patch; \
+                     patch_export recomputes it"
+                )
+            } else {
+                format!(
+                    "the PE checksum field ({stored:#x}) is set but already wrong \
+                     (expected {right:#x}); patch_export writes the right one"
+                )
+            },
+        });
     }
     out
 }
@@ -634,37 +691,64 @@ mod tests {
         assert_ne!(stored, 0x12eb2, "the sum changed with the byte");
     }
 
+    /// Writes `bytes` at file offset `off` and returns what the lint of that patch says.
+    fn lint_one(image: &[u8], address: u64, off: u64, bytes: &[u8]) -> Vec<ImageFinding> {
+        let a = AppliedPatch {
+            address,
+            file_offset: off,
+            len: bytes.len(),
+        };
+        let mut out = image.to_vec();
+        out[off as usize..off as usize + bytes.len()].copy_from_slice(bytes);
+        let fixes = finish(image, &mut out, &[a], false).expect("fixed up");
+        image_findings(image, &[a], &fixes)
+    }
+
     #[test]
     fn a_patch_on_a_base_relocation_slot_is_flagged_and_a_clean_one_is_not() {
         let dll = corpus_pe("win_dll-x64-O0.dll");
-        let slot = AppliedPatch {
-            address: 0x2ca153010,
-            file_offset: 0x1a10,
-            len: 4,
-        };
-        let f = image_findings(&dll, &[slot]);
+        let f = lint_one(&dll, 0x2ca153010, 0x1a10, &[1, 2, 3, 4]);
         let rel: Vec<_> = f.iter().filter(|f| f.kind == "relocation").collect();
         assert_eq!(rel.len(), 1, "{f:?}");
+        assert_eq!(rel[0].severity, "warning");
         assert!(rel[0].message.contains("0x2ca153010"), "{f:?}");
+        assert!(rel[0].message.contains("turns that entry off"), "{f:?}");
         assert!(f.iter().any(|f| f.kind == "pe_checksum"), "{f:?}");
         assert!(!f.iter().any(|f| f.kind == "signature"), "{f:?}");
 
-        let clean = AppliedPatch {
-            address: 0x2ca151000,
-            file_offset: 0x400,
-            len: 2,
-        };
-        let f = image_findings(&dll, &[clean]);
+        // An address of the image over the slot keeps the entry, and says so.
+        let mut addr = dll[0x1a10..0x1a18].to_vec();
+        addr[0] = addr[0].wrapping_add(8);
+        let f = lint_one(&dll, 0x2ca153010, 0x1a10, &addr);
+        let rel: Vec<_> = f.iter().filter(|f| f.kind == "relocation").collect();
+        assert_eq!(rel.len(), 1, "{f:?}");
+        assert_eq!(rel[0].severity, "info", "{f:?}");
+
+        let f = lint_one(&dll, 0x2ca151000, 0x400, &[0x90, 0x90]);
         assert!(!f.iter().any(|f| f.kind == "relocation"), "{f:?}");
-        let before = AppliedPatch {
-            address: 0,
-            file_offset: 0x1a0e,
-            len: 2,
-        };
         assert!(
-            image_findings(&dll, &[before])
+            lint_one(&dll, 0, 0x1a0e, &[0, 0])
                 .iter()
                 .all(|f| f.kind != "relocation")
+        );
+    }
+
+    #[test]
+    fn the_export_turns_off_the_entry_under_a_patched_slot() {
+        let dll = corpus_pe("win_dll-x64-O0.dll");
+        let before = crate::pefix::relocation_slots(&dll).len();
+        let patch = FilePatch {
+            address: 0x2ca153010,
+            original: dll[0x1a10..0x1a14].to_vec(),
+            replacement: vec![1, 2, 3, 4],
+        };
+        let (out, _) = patch_file_bytes(&dll, &[patch]).expect("patched");
+        let after = crate::pefix::relocation_slots(&out);
+        assert_eq!(after.len(), before - 1);
+        assert!(after.iter().all(|s| s.0 != 0x1a10));
+        assert_eq!(
+            pe_checksum(&out),
+            le32(&out, pe_headers(&out).expect("pe").checksum_off)
         );
     }
 
@@ -686,7 +770,7 @@ mod tests {
                 file_offset: off,
                 len: 4,
             };
-            let hit = image_findings(&elf, &[a])
+            let hit = image_findings(&elf, &[a], &[])
                 .iter()
                 .any(|f| f.kind == "relocation");
             assert_eq!(hit, flagged, "offset {off:#x}");
@@ -699,7 +783,7 @@ mod tests {
             len: 4,
         };
         assert!(
-            image_findings(&elf, &[before])
+            image_findings(&elf, &[before], &[])
                 .iter()
                 .all(|f| f.kind != "relocation")
         );
@@ -708,20 +792,12 @@ mod tests {
     #[test]
     fn an_authenticode_directory_is_reported() {
         let mut dll = corpus_pe("win_dll-x64-O0.dll");
-        let h = pe_headers(&dll).expect("pe");
+        let h = pefix::PeInfo::parse(&dll).expect("pe");
         let at = h.dirs_off + 4 * 8;
         dll[at..at + 4].copy_from_slice(&0x1000u32.to_le_bytes());
         dll[at + 4..at + 8].copy_from_slice(&0x200u32.to_le_bytes());
-        let p = AppliedPatch {
-            address: 0x2ca151000,
-            file_offset: 0x400,
-            len: 1,
-        };
-        assert!(
-            image_findings(&dll, &[p])
-                .iter()
-                .any(|f| f.kind == "signature")
-        );
+        let f = lint_one(&dll, 0x2ca151000, 0x400, &[0x90]);
+        assert!(f.iter().any(|f| f.kind == "signature"), "{f:?}");
     }
 
     // A tiny ET_EXEC ELF64 with one PT_LOAD at vaddr 0x400000 covering the whole file.

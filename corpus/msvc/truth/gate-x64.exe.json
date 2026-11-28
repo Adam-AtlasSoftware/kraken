@@ -1,0 +1,131 @@
+{
+  "binary": "gate-x64.exe",
+  "ground_truth_from": "gate-x64.exe",
+  "sha256": "deabea420a79d001419e4fada2d7284bad1acc8819e0233d30da5df6cb1b5a51",
+  "source_file": "msvc/src/gate.cpp msvc/src/gate_checks.cpp",
+  "opt": "O2",
+  "arch": "x64",
+  "image_base": "0x140000000",
+  "functions": [
+    {
+      "name": "main",
+      "entry": "0x140001000",
+      "size": 774
+    },
+    {
+      "name": "printf",
+      "entry": "0x140001310",
+      "size": 132
+    },
+    {
+      "name": "may_throw",
+      "entry": "0x1400013a0",
+      "size": 86
+    },
+    {
+      "name": "seh_probe",
+      "entry": "0x140001400",
+      "size": 35
+    },
+    {
+      "name": "copy_len",
+      "entry": "0x140001430",
+      "size": 121
+    },
+    {
+      "name": "__local_stdio_printf_options",
+      "entry": "0x1400014b0",
+      "size": 8
+    },
+    {
+      "name": "shapes::Square::area",
+      "entry": "0x1400014c0",
+      "size": 7
+    },
+    {
+      "name": "shapes::Square::name",
+      "entry": "0x1400014d0",
+      "size": 8
+    },
+    {
+      "name": "shapes::Square::~Square",
+      "entry": "0x1400014e0",
+      "size": 35
+    },
+    {
+      "name": "shapes::Rect::~Rect",
+      "entry": "0x1400014e0",
+      "size": 35
+    },
+    {
+      "name": "shapes::Rect::area",
+      "entry": "0x140001510",
+      "size": 8
+    },
+    {
+      "name": "shapes::Rect::name",
+      "entry": "0x140001520",
+      "size": 8
+    },
+    {
+      "name": "?filt$0@0@seh_probe@@",
+      "entry": "0x140001530",
+      "size": 15
+    },
+    {
+      "name": "poke",
+      "entry": "0x140001540",
+      "size": 7
+    },
+    {
+      "name": "check_license",
+      "entry": "0x140001550",
+      "size": 52
+    },
+    {
+      "name": "item_limit",
+      "entry": "0x140001590",
+      "size": 6
+    },
+    {
+      "name": "level",
+      "entry": "0x1400015a0",
+      "size": 6
+    },
+    {
+      "name": "bonus",
+      "entry": "0x1400015b0",
+      "size": 6
+    },
+    {
+      "name": "days_left",
+      "entry": "0x1400015c0",
+      "size": 6
+    },
+    {
+      "name": "report_expiry",
+      "entry": "0x1400015d0",
+      "size": 44
+    },
+    {
+      "name": "show_nag",
+      "entry": "0x140001600",
+      "size": 12
+    },
+    {
+      "name": "startup",
+      "entry": "0x140001610",
+      "size": 25
+    },
+    {
+      "name": "mode_text",
+      "entry": "0x140001630",
+      "size": 8
+    },
+    {
+      "name": "build_text",
+      "entry": "0x140001640",
+      "size": 8
+    }
+  ]
+}

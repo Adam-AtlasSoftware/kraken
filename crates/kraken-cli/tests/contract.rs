@@ -488,6 +488,11 @@ async fn every_registry_command_is_identical_over_cli_and_mcp() {
         "patch_asm",
         json!({"address": "0x401040", "text": "xor eax, eax; ret", "preview": true})
     );
+    // The fixture is not a PE file, so a code cave is refused the same way everywhere.
+    step!(
+        "patch_cave",
+        json!({"address": "0x401040", "text": "xor eax, eax; ret", "preview": true})
+    );
     step!(
         "patch_string",
         json!({"address": "0x401040", "text": "hi", "preview": true})

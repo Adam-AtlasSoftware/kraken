@@ -33,6 +33,7 @@ mod jobs;
 mod jump_tables;
 mod local_model;
 mod patch;
+mod patch_cave;
 mod patch_check;
 mod patch_formats;
 mod patch_group;
@@ -164,11 +165,12 @@ pub use local_model::{
     strata_view,
 };
 pub use patch::{
-    AppliedPatchView, Assemble, AssembleArgs, AssembleOut, MAX_ASSEMBLY_LINE, MAX_ASSEMBLY_LINES,
-    MAX_PATCH_BYTES, MAX_PATCH_NOTE, PATCH_PAGE_CAP, PatchEditOut, PatchExport, PatchExportArgs,
-    PatchExportOut, PatchList, PatchListArgs, PatchRemove, PatchRemoveArgs, PatchSet, PatchSetArgs,
-    PatchView,
+    AppliedPatchView, Assemble, AssembleArgs, AssembleOut, ExportFixView, MAX_ASSEMBLY_LINE,
+    MAX_ASSEMBLY_LINES, MAX_PATCH_BYTES, MAX_PATCH_NOTE, PATCH_PAGE_CAP, PatchEditOut, PatchExport,
+    PatchExportArgs, PatchExportOut, PatchList, PatchListArgs, PatchRemove, PatchRemoveArgs,
+    PatchSet, PatchSetArgs, PatchView,
 };
+pub use patch_cave::{CaveRoom, PatchCave, PatchCaveArgs, PatchCaveOut, cave_rooms};
 pub use patch_check::{
     LintFinding, PatchLint, PatchLintArgs, PatchLintOut, PatchVerdictView, PatchVerify,
     PatchVerifyArgs, PatchVerifyOut,
@@ -476,6 +478,7 @@ pub fn register_all(r: &mut Registry) {
     r.register(PatchFill);
     r.register(PatchConstant);
     r.register(PatchAsm);
+    r.register(PatchCave);
     r.register(PatchString);
     r.register(PatchGroupSet);
     r.register(PatchGroupList);

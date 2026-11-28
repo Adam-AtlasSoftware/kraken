@@ -10,7 +10,9 @@
 # files, static libraries and shared libraries for those four, corpus/xlib/bin), and the
 # Linux sets "mips" and "mipsel" (mips32r2 o32) and "ppc32", each in corpus/<set>/bin. Default:
 # all twelve. "macho" (x86-64 and arm64, corpus/macho/bin) is built by corpus/macho/build.sh on
-# the host, with zig and LLVM instead of the container, and only when named. Name sets to build
+# the host, with zig and LLVM instead of the container, and only when named; so is "msvc" (MSVC-ABI
+# C++ for x86-64 and x86, corpus/msvc/bin) by corpus/msvc/build.sh with clang-cl, lld-link and the
+# MSVC runtime and Windows SDK as the xwin tool lays them out. Name sets to build
 # only those:
 #   corpus/build.sh pe elf32
 set -euo pipefail
@@ -49,15 +51,16 @@ PROGRAMSRV32=(static_strops pie_list stripped_calc switch_vm)
 XSETS=(arm32 aarch64 riscv64 riscv32 xlib mips mipsel ppc32)
 
 if [[ "${1:-}" != "--inside" ]]; then
-  SETS=()
+  SETS=() HOST=0
   for set in "$@"; do
-    if [[ $set == macho ]]; then
-      bash "$HERE/macho/build.sh"
-      [[ $# -eq 1 ]] && exit 0
+    if [[ $set == macho || $set == msvc ]]; then
+      bash "$HERE/$set/build.sh"
+      HOST=1
     else
       SETS+=("$set")
     fi
   done
+  [[ ${#SETS[@]} -eq 0 && $HOST -eq 1 ]] && exit 0
   [[ ${#SETS[@]} -eq 0 ]] && SETS=(elf pe elf32 lib "${XSETS[@]}")
   NATIVE=() CROSS=()
   for set in "${SETS[@]}"; do

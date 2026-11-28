@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::emulate::{EmulateCompareArgs, EmulateCompareOut, compare_variants};
 use crate::command::{Command, CommandKind, CommandSpec, Permission};
 use crate::context::CallContext;
-use crate::patchfile::{apply_project_patches, image_findings};
+use crate::patchfile::lint_project_patches;
 use crate::session::{Session, blocking};
 use crate::views::locator_parts;
 
@@ -91,7 +91,8 @@ pub struct PatchLintArgs {
 /// One thing `patch_lint` noticed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LintFinding {
-    /// `relocation`, `function_boundary`, `pe_checksum` or `signature`.
+    /// `relocation`, `relocation_added`, `section_grown`, `cfg`, `export_refused`,
+    /// `function_boundary`, `pe_checksum` or `signature`.
     pub kind: String,
     /// `warning` (the patch may not do what was meant) or `info`.
     pub severity: String,
@@ -128,11 +129,14 @@ impl Command for PatchLint {
         )
         .doc(
             "Checks the byte patches that are switched on (or one patch set) against the binary \
-             without running anything: a patch over a PE base-relocation slot or an ELF dynamic \
-             relocation (the loader overwrites those bytes, so the patch has no effect), a patch \
-             that spans the end of a function, a PE checksum that goes stale (`patch_export` \
-             recomputes it) and an Authenticode signature the patch invalidates (kept, not \
-             stripped). Findings are warnings; nothing is changed.\n\
+             without running anything: a patch over a PE base relocation (`patch_export` turns \
+             the entry off, or keeps it when the bytes are still an address) or an ELF dynamic \
+             relocation (the loader overwrites those bytes), new absolute addresses that get a \
+             relocation, sections that grow over a code cave, a pointer to code that a Control \
+             Flow Guard table does not list, a patch that spans the end of a function, a PE \
+             checksum that goes stale (recomputed on export), an Authenticode signature the \
+             export removes, and `export_refused` when the export would refuse. Findings are \
+             warnings or notes; nothing is changed.\n\
              Example: patch_lint {}",
         )
         .details(
@@ -170,23 +174,11 @@ impl Command for PatchLint {
         let mut findings = {
             let patches = patches.clone();
             blocking(move || {
-                let image = std::fs::read(&binary).map_err(|e| {
-                    ProtoError::new(
-                        ErrorCode::NotFound,
-                        format!("cannot read the project's binary {}: {e}", binary.display()),
-                    )
-                })?;
-                let (_, applied) = apply_project_patches(&binary, &patches, base)?;
-                Ok(image_findings(&image, &applied)
+                Ok(lint_project_patches(&binary, &patches, base)?
                     .into_iter()
                     .map(|f| LintFinding {
                         kind: f.kind.to_string(),
-                        severity: if f.kind == "pe_checksum" {
-                            "info"
-                        } else {
-                            "warning"
-                        }
-                        .into(),
+                        severity: f.severity.into(),
                         address: f.address.map(Hex64),
                         message: f.message,
                     })

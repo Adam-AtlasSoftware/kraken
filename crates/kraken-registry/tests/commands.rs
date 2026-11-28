@@ -92,6 +92,7 @@ const EXPECTED: &[&str] = &[
     "next_steps",
     "patch_asm",
     "patch_branch",
+    "patch_cave",
     "patch_constant",
     "patch_export",
     "patch_export_diff",

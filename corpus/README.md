@@ -55,6 +55,26 @@ objects' DWARF; `name` is the COFF symbol (`_on_tls@12` on x86) and `demangled` 
 (`kraken-record --corpus corpus/pe --function-cap 32`); recording all 14 with the default cap
 takes about 60 MB, which is why only these are committed.
 
+## The MSVC set (`msvc/`)
+
+Small C++ programs with the MSVC ABI, for the Windows patch workflow (`kraken-e2e/tests/pe_patch_msvc.rs`).
+Built on Linux by `msvc/build.sh` (`corpus/build.sh msvc`) with clang-cl and lld-link against the
+MSVC C/C++ runtime and the Windows SDK as the `xwin` tool lays them out (versions in
+`msvc/TOOLCHAIN.txt`; the splat is not committed: `cargo install xwin --locked`, then `xwin
+--accept-license --arch x86_64,x86 splat --output ~/.cache/kraken-dev/xwin`). `/O2 /GS /guard:cf
+/EHsc /GR /Zi`, linked `/DYNAMICBASE /GUARD:CF /OPT:REF /OPT:ICF /Brepro` with a PDB beside each
+image, for x86-64 (`-x64`) and 32-bit x86 (`-x86`):
+
+| program | shape it exercises |
+|---|---|
+| `msvc/src/gate.cpp` + `gate_checks.cpp` (`gate-<arch>.exe`, static runtime `/MT`) | classes with virtual methods and RTTI (`dynamic_cast`, `typeid`), a C++ exception thrown and caught, SEH (`__try`/`__except` around a null write), a `/GS` stack cookie, CFG; each printed line comes from a function in `gate_checks.cpp` a patch can change: a license-style check, a constant, a function to replace with longer code, one to rewrite, a branch, a call to remove, a string, and a string patched by file offset |
+| `msvc/src/gatelib.cpp` (`gatelib-<arch>.dll`, DLL runtime `/MD`) | exports, a stdcall export (`ret 8` on x86), a global read through a relocated absolute address on x86, a table of string pointers (relocated on both), a virtual call; linked at the programs' preferred base, so Windows always relocates it |
+| `msvc/src/gateuse.cpp` (`gateuse-<arch>.exe`, `/MD`) | imports `gatelib-<arch>.dll` and prints what its exports return |
+
+The truth (`msvc/truth/<binary>.json`, `python3 -I corpus/tools/groundtruth_msvc.py`, needs
+`llvm-pdbutil`) lists the functions of the program's own object files from the PDB: the name as
+the PDB spells it (`shapes::Square::area`), the virtual address and the code size.
+
 ## The Mach-O set (`macho/`)
 
 The four C programs of `src/` and `macho/src/mac_lib.c` (exports, data, a private helper) for

@@ -1,0 +1,26 @@
+{
+  "binary": "gateuse-x64.exe",
+  "ground_truth_from": "gateuse-x64.exe",
+  "sha256": "71205d9883da31cae74b2cbc6db8d9779b3928e170a71a231f8d141ae3647c5b",
+  "source_file": "msvc/src/gateuse.cpp",
+  "opt": "O2",
+  "arch": "x64",
+  "image_base": "0x140000000",
+  "functions": [
+    {
+      "name": "main",
+      "entry": "0x140001000",
+      "size": 179
+    },
+    {
+      "name": "printf",
+      "entry": "0x1400010c0",
+      "size": 134
+    },
+    {
+      "name": "__local_stdio_printf_options",
+      "entry": "0x140001150",
+      "size": 8
+    }
+  ]
+}
