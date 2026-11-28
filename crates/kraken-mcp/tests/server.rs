@@ -15,10 +15,14 @@ use kraken_registry::{
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ElicitResult,
     ElicitationAction, Implementation, NumberOrString, ProgressNotificationParam, ProgressToken,
+    ProtocolVersion,
 };
 use rmcp::model::{ElicitRequestParams, RequestParamsMeta};
 use rmcp::service::{NotificationContext, RequestContext, RunningService};
-use rmcp::{ClientHandler, ErrorData as McpError, RoleClient, ServiceExt};
+use rmcp::{
+    ClientHandler, ClientLifecycleMode, ClientServiceExt, ErrorData as McpError, RoleClient,
+    ServiceExt,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -90,6 +94,8 @@ struct TestClient {
     /// `Some(answer)`: declares elicitation and answers with `answer`.
     elicit: Option<bool>,
     progress: Arc<Mutex<Vec<ProgressNotificationParam>>>,
+    /// Protocol revision to ask for; `None` is rmcp's latest.
+    protocol: Option<ProtocolVersion>,
 }
 
 impl ClientHandler for TestClient {
@@ -99,7 +105,11 @@ impl ClientHandler for TestClient {
         } else {
             ClientCapabilities::default()
         };
-        ClientConfig::new(caps, Implementation::new(self.name, "1.0"))
+        let config = ClientConfig::new(caps, Implementation::new(self.name, "1.0"));
+        match &self.protocol {
+            Some(v) => config.with_protocol_version(v.clone()),
+            None => config,
+        }
     }
 
     async fn create_elicitation(
@@ -150,6 +160,18 @@ async fn rig_with(
     project: bool,
     bound: bool,
 ) -> Rig {
+    rig_on(name, elicit, delay, project, bound, None, &[]).await
+}
+
+async fn rig_on(
+    name: &'static str,
+    elicit: Option<bool>,
+    delay: Duration,
+    project: bool,
+    bound: bool,
+    protocol: Option<ProtocolVersion>,
+    allowed: &[&str],
+) -> Rig {
     let dir = tempfile::Builder::new()
         .prefix("kraken-mcp-test-")
         .tempdir()
@@ -166,6 +188,7 @@ async fn rig_with(
             agent_id: None,
             run_id: Some("run-test-1".into()),
             bound_project: bound,
+            allowed: allowed.iter().map(|c| c.to_string()).collect(),
         },
     );
     let (c, s) = tokio::io::duplex(1 << 20);
@@ -173,14 +196,26 @@ async fn rig_with(
         let _ = serve_transport(server, s).await;
     });
     let progress = Arc::new(Mutex::new(Vec::new()));
-    let client = TestClient {
+    let stateless = protocol.as_ref().is_some_and(|v| !v.has_initialize());
+    let handler = TestClient {
         name,
         elicit,
         progress: progress.clone(),
-    }
-    .serve(c)
-    .await
-    .expect("client connects");
+        protocol: protocol.clone(),
+    };
+    let client = if stateless {
+        handler
+            .serve_with_lifecycle(
+                c,
+                ClientLifecycleMode::Discover {
+                    preferred_versions: protocol.into_iter().collect(),
+                },
+            )
+            .await
+            .expect("client connects")
+    } else {
+        handler.serve(c).await.expect("client connects")
+    };
     let rig = Rig {
         client,
         progress,
@@ -369,7 +404,26 @@ async fn edits_are_logged_as_the_client_agent_with_one_run_id() {
 
 #[tokio::test]
 async fn job_await_streams_progress_when_a_token_is_given() {
-    let rig = rig("t", None, Duration::from_millis(120), true).await;
+    progress_case(None).await;
+}
+
+/// Current Claude Code speaks the stateless revision: progress still arrives while it waits.
+#[tokio::test]
+async fn job_await_streams_progress_to_a_stateless_client() {
+    progress_case(Some(ProtocolVersion::V_2026_07_28)).await;
+}
+
+async fn progress_case(protocol: Option<ProtocolVersion>) {
+    let rig = rig_on(
+        "t",
+        None,
+        Duration::from_millis(120),
+        true,
+        false,
+        protocol,
+        &[],
+    )
+    .await;
     let started = rig.ok("analyze", json!({})).await;
     let mut params = CallToolRequestParams::new("job_await");
     params.set_progress_token(ProgressToken(NumberOrString::Number(7)));
@@ -423,5 +477,189 @@ async fn dangerous_tools_are_denied_with_an_explanation_without_elicitation() {
             .as_str()
             .is_some_and(|m| m.contains("elicitation")),
         "{e}"
+    );
+}
+
+#[tokio::test]
+async fn a_legacy_client_is_asked_with_a_server_request() {
+    let approving = rig_on(
+        "t",
+        Some(true),
+        Duration::ZERO,
+        true,
+        false,
+        Some(ProtocolVersion::V_2025_11_25),
+        &[],
+    )
+    .await;
+    let ok = approving.ok("patch_bytes", json!({"bytes": "90"})).await;
+    assert_eq!(ok["written"], "90");
+}
+
+fn approval_reply(approve: bool) -> std::collections::BTreeMap<String, Value> {
+    std::collections::BTreeMap::from([(
+        "approval".to_string(),
+        json!({"action": "accept", "content": {"approve": approve}}),
+    )])
+}
+
+/// A stateless client (protocol 2026-07-28, as current Claude Code speaks) cannot receive a
+/// request from the server: the approval comes back as an `input_required` result with a form,
+/// and the retry with the person's answer runs the command.
+#[tokio::test]
+async fn a_stateless_client_is_asked_with_an_input_required_round() {
+    use rmcp::model::{CallToolResponse, InputRequest};
+    let rig = rig_on(
+        "t",
+        Some(true),
+        Duration::ZERO,
+        true,
+        false,
+        Some(ProtocolVersion::V_2026_07_28),
+        &[],
+    )
+    .await;
+    let args = json!({"bytes": "90"})
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let once = |params: CallToolRequestParams| {
+        let client = &rig.client;
+        async move { client.call_tool_once(params).await.expect("call") }
+    };
+    let first = once(CallToolRequestParams::new("patch_bytes").with_arguments(args.clone())).await;
+    let CallToolResponse::InputRequired(input) = first else {
+        panic!("expected an input_required round, got {first:?}");
+    };
+    let state = input.request_state.clone().expect("request state");
+    let requests = input.input_requests.expect("input requests");
+    let Some(InputRequest::Elicitation(e)) = requests.get("approval") else {
+        panic!("expected an elicitation: {requests:?}");
+    };
+    let text = serde_json::to_string(&e.params).expect("json");
+    assert!(text.contains("patch_bytes"), "{text}");
+
+    // Another call cannot use the state.
+    let other = json!({"bytes": "cc"})
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let r = once(
+        CallToolRequestParams::new("patch_bytes")
+            .with_arguments(other)
+            .with_input_responses(approval_reply(true))
+            .with_request_state(state),
+    )
+    .await;
+    let CallToolResponse::Complete(r) = r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(error_json(&r)["details"]["approval"], "denied");
+
+    // A fresh round, approved, runs the command once.
+    let CallToolResponse::InputRequired(input) =
+        once(CallToolRequestParams::new("patch_bytes").with_arguments(args.clone())).await
+    else {
+        panic!("expected input_required");
+    };
+    let state = input.request_state.expect("state");
+    let r = once(
+        CallToolRequestParams::new("patch_bytes")
+            .with_arguments(args.clone())
+            .with_input_responses(approval_reply(true))
+            .with_request_state(state.clone()),
+    )
+    .await;
+    let CallToolResponse::Complete(r) = r else {
+        panic!("{r:?}")
+    };
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    assert_eq!(r.structured_content.expect("structured")["written"], "90");
+
+    // The state was used up.
+    let again = once(
+        CallToolRequestParams::new("patch_bytes")
+            .with_arguments(args.clone())
+            .with_input_responses(approval_reply(true))
+            .with_request_state(state),
+    )
+    .await;
+    let CallToolResponse::Complete(again) = again else {
+        panic!("{again:?}")
+    };
+    assert_eq!(error_json(&again)["details"]["approval"], "denied");
+}
+
+#[tokio::test]
+async fn a_stateless_client_drives_the_rounds_itself() {
+    let declining = rig_on(
+        "t",
+        Some(false),
+        Duration::ZERO,
+        true,
+        false,
+        Some(ProtocolVersion::V_2026_07_28),
+        &[],
+    )
+    .await;
+    let e = error_json(&declining.call("patch_bytes", json!({"bytes": "90"})).await);
+    assert_eq!(e["details"]["approval"], "denied");
+    assert!(
+        e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("declined")),
+        "{e}"
+    );
+    let approving = rig_on(
+        "t",
+        Some(true),
+        Duration::ZERO,
+        true,
+        false,
+        Some(ProtocolVersion::V_2026_07_28),
+        &[],
+    )
+    .await;
+    let ok = approving.ok("patch_bytes", json!({"bytes": "90"})).await;
+    assert_eq!(ok["written"], "90");
+}
+
+/// `kraken mcp --allow patch_bytes`: the person allowed it in advance, so a client that cannot
+/// show a form (no elicitation, as `claude -p`) still runs it; other dangerous commands still
+/// ask.
+#[tokio::test]
+async fn commands_allowed_in_advance_run_without_asking() {
+    let rig = rig_on(
+        "t",
+        None,
+        Duration::ZERO,
+        true,
+        false,
+        None,
+        &["patch_bytes"],
+    )
+    .await;
+    let ok = rig.ok("patch_bytes", json!({"bytes": "90"})).await;
+    assert_eq!(ok["written"], "90");
+    let e = error_json(
+        &rig.call(
+            "project_create",
+            json!({"binary": rig.binary, "project_dir": rig.dir.path().join("q")}),
+        )
+        .await,
+    );
+    assert_eq!(e["details"]["approval"], "denied", "{e}");
+}
+
+/// The decompiler's per-span tokens are for the window: over MCP they would make a medium
+/// function larger than a client accepts in one result.
+#[tokio::test]
+async fn decompile_answers_without_the_window_only_tokens() {
+    let rig = rig("t", None, Duration::ZERO, true).await;
+    let d = rig.ok("decompile", json!({"address": "0x401000"})).await;
+    assert_eq!(d["tokens"], json!([]), "{d}");
+    assert!(
+        d["text"]["value"].as_str().is_some_and(|t| !t.is_empty()),
+        "{d}"
     );
 }

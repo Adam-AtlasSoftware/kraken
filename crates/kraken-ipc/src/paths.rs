@@ -242,8 +242,16 @@ impl RuntimeDir {
     }
 
     /// Windows named pipe name, `\\.\pipe\kraken-<user>`.
+    ///
+    /// The default directory has the plain per-user name. Any other directory
+    /// (`KRAKEN_RUNTIME_DIR`, a test's temporary one) gets a name of its own, so a private
+    /// daemon never answers on, or takes over, the person's pipe.
     pub fn pipe_name(&self) -> String {
-        pipe_name_for(&current_user_name())
+        pipe_name_in(
+            &current_user_name(),
+            &self.dir,
+            default_state_dir().as_deref(),
+        )
     }
 }
 
@@ -259,6 +267,35 @@ fn with_advice(e: IpcError, var: &str, value: &Path, tmpdir: Option<&Path>) -> I
             advice: socket_path_advice(var, value, tmpdir),
         },
         other => other,
+    }
+}
+
+/// The pipe name for `user` whose runtime directory is `dir`: the plain name when `dir` is the
+/// platform default `default`, else the plain name and a hash of `dir`.
+pub fn pipe_name_in(user: &str, dir: &Path, default: Option<&Path>) -> String {
+    let plain = pipe_name_for(user);
+    if default == Some(dir) {
+        return plain;
+    }
+    // FNV-1a: stable across builds, so a `kraken` and a `krakend` of different builds agree.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in dir.to_string_lossy().to_lowercase().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{plain}-{h:016x}")
+}
+
+/// The platform's default state directory on Windows (`%LOCALAPPDATA%\kraken\run`); `None`
+/// elsewhere, where the pipe name is not used.
+fn default_state_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        windows_state_dir().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 
@@ -455,5 +492,26 @@ mod tests {
     #[test]
     fn pipe_name_sanitised() {
         assert_eq!(pipe_name_for("a b\\c"), r"\\.\pipe\kraken-a_b_c");
+    }
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    use super::*;
+
+    #[test]
+    fn a_private_runtime_dir_gets_a_pipe_of_its_own() {
+        let default = Path::new(r"C:\Users\J\AppData\Local\kraken\run");
+        assert_eq!(
+            pipe_name_in("Jürgen Müller", default, Some(default)),
+            r"\\.\pipe\kraken-J_rgen_M_ller"
+        );
+        let a = pipe_name_in("j", Path::new(r"C:\t\a"), Some(default));
+        let b = pipe_name_in("j", Path::new(r"C:\t\b"), Some(default));
+        assert_ne!(a, b);
+        assert!(a.starts_with(r"\\.\pipe\kraken-j-"), "{a}");
+        // Windows paths are case-insensitive: one directory, one pipe.
+        assert_eq!(a, pipe_name_in("j", Path::new(r"C:\T\A"), Some(default)));
+        assert_eq!(a, pipe_name_in("j", Path::new(r"C:\t\a"), None));
     }
 }

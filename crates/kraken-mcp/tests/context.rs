@@ -95,6 +95,7 @@ async fn rig(project: bool, evil: bool, gui: Option<GuiSelectionReply>) -> Rig {
         agent_id: None,
         run_id: Some("run-ctx-1".into()),
         bound_project: true,
+        ..McpOptions::default()
     };
     let server = match gui {
         Some(reply) => KrakenMcp::with_backend(

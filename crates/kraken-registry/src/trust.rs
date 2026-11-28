@@ -15,7 +15,10 @@ fn refuse(what: &str, path: &Path, why: &str) -> ProtoError {
     ProtoError::new(
         ErrorCode::InvalidArgument,
         format!(
-            "{what} {} is refused for agents: {why}; a person can do this from the GUI or the CLI",
+            "{what} {} is refused for agents: {why}. Next step: copy the file to a folder that \
+             is not hidden and use that path, or ask the person to open it themselves (GUI, or \
+             `kraken project-create --binary FILE --project-dir DIR` in a terminal) and to start \
+             the MCP server on it with `kraken mcp --project DIR`",
             kraken_proto::sanitize_capped(&path.display().to_string(), 512)
         ),
     )

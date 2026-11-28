@@ -769,14 +769,14 @@ impl Command for PatchExport {
              segments and the recorded original bytes are checked first, so a patch that does not \
              line up is refused rather than corrupting the file; the original binary is never \
              touched. The copy keeps the original's executable permission. Always asks for \
-             approval.\n\
+             approval. Give `output_path` as an absolute path: a relative one is taken relative \
+             to the project directory, not to the agent's working directory.\n\
              Example: patch_export {\"output_path\": \"patched.bin\", \"overwrite\": true}",
         )
         .details(
             "Addresses map through ELF program headers or PE/Mach-O sections. The file's own \
              virtual addresses are tried first, then the native engine's PIE load base. With no \
-             patches the output is a byte-for-byte copy. A relative `output_path` is taken \
-             relative to the project directory.",
+             patches the output is a byte-for-byte copy.",
         )
     }
 
@@ -834,10 +834,27 @@ fn export(
         ));
     }
     let (patched, applied) = apply_project_patches(binary, patches, engine_base)?;
+    // A missing output folder is made: the caller named the file, and an agent may not be able
+    // to create folders itself.
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| {
+            ProtoError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "cannot create the folder {} for output_path: {e}; choose an output_path in \
+                     a folder you can write to",
+                    parent.display()
+                ),
+            )
+        })?;
+    }
     fs::write(out, &patched).map_err(|e| {
         ProtoError::new(
-            ErrorCode::Internal,
-            format!("cannot write {}: {e}", out.display()),
+            ErrorCode::InvalidArgument,
+            format!(
+                "cannot write {}: {e}; choose an output_path in a folder you can write to",
+                out.display()
+            ),
         )
     })?;
     copy_executable_bit(binary, out);

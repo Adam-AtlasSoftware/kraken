@@ -442,6 +442,22 @@ async fn queries_page_filter_and_cap_output() {
         )
         .await;
     assert_eq!(f["items"][0]["address"], "0x401080");
+    // A filtered page is filled from the following engine pages: the first page of two holds
+    // only `helper`, the next one `cleanup`.
+    let f = env
+        .ok(
+            &user(),
+            "list_functions",
+            json!({"name_filter": "e", "limit": 2}),
+        )
+        .await;
+    let names: Vec<_> = f["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["name"]["value"].clone())
+        .collect();
+    assert_eq!(names, vec![json!("helper"), json!("cleanup")], "{f}");
 
     let e = env
         .err(&user(), "list_functions", json!({"cursor": "garbage"}))
