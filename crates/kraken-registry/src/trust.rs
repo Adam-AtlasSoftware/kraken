@@ -156,8 +156,9 @@ impl OutputPolicy {
         if let Some(x) = abs("XDG_CONFIG_HOME") {
             dirs.push(x.join("kraken"));
         }
-        if let Some(c) = abs("KRAKEN_CONFIG").as_deref().and_then(Path::parent) {
-            dirs.push(c.to_path_buf());
+        // The configuration file itself: its folder may be any ordinary one.
+        if let Some(c) = abs("KRAKEN_CONFIG") {
+            dirs.push(c);
         }
         if cfg!(windows) {
             for k in ["LOCALAPPDATA", "APPDATA"] {
