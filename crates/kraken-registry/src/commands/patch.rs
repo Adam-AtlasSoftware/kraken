@@ -832,41 +832,13 @@ impl Command for PatchExport {
         let project = s.project()?;
         let meta = project.meta();
         let binary = PathBuf::from(&meta.binary_path);
-        let out = {
-            let p = PathBuf::from(&args.output_path);
-            if p.is_absolute() {
-                p
-            } else {
-                project.dir().join(p)
-            }
-        };
-        let engine_dir = std::path::Path::new(&meta.engine_dir)
-            .components()
-            .next()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let reserved = [
-            crate::session::META_FILE,
-            crate::session::DB_FILE,
-            crate::project_lock::LOCK_FILE,
-            crate::project_lock::PID_FILE,
-            "rewrite.sqlite",
-            engine_dir.as_str(),
-        ];
-        let target = crate::trust::OutputTarget {
-            what: "output_path",
-            path: &out,
-            binary: &binary,
-            project_dir: project.dir(),
-            reserved: &reserved,
-            overwrite: args.overwrite,
-        };
-        let out = if ctx.needs_user_approval() {
-            crate::trust::check_agent_output(&target, &crate::trust::OutputPolicy::current())?
-        } else {
-            crate::trust::check_not_input_binary(&target)?;
-            out
-        };
+        let out = checked_output_path(
+            &project,
+            ctx,
+            "output_path",
+            &args.output_path,
+            args.overwrite,
+        )?;
         let group = args.group.clone();
         let patches = project
             .with_store(move |st| {
@@ -959,6 +931,55 @@ fn copy_executable_bit(src: &std::path::Path, dst: &std::path::Path) {
 
 #[cfg(not(unix))]
 fn copy_executable_bit(_src: &std::path::Path, _dst: &std::path::Path) {}
+
+/// Resolves an output path a command writes for its caller (relative paths are taken in the
+/// project directory) and checks it: nobody may write over the project's binary, and an agent
+/// or MCP caller is held to [`crate::trust::check_agent_output`].
+pub(crate) fn checked_output_path(
+    project: &crate::session::Project,
+    ctx: &CallContext,
+    what: &str,
+    raw: &str,
+    overwrite: bool,
+) -> Result<PathBuf, ProtoError> {
+    let meta = project.meta();
+    let binary = PathBuf::from(&meta.binary_path);
+    let out = {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            p
+        } else {
+            project.dir().join(p)
+        }
+    };
+    let engine_dir = std::path::Path::new(&meta.engine_dir)
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let reserved = [
+        crate::session::META_FILE,
+        crate::session::DB_FILE,
+        crate::project_lock::LOCK_FILE,
+        crate::project_lock::PID_FILE,
+        "rewrite.sqlite",
+        engine_dir.as_str(),
+    ];
+    let target = crate::trust::OutputTarget {
+        what,
+        path: &out,
+        binary: &binary,
+        project_dir: project.dir(),
+        reserved: &reserved,
+        overwrite,
+    };
+    if ctx.needs_user_approval() {
+        crate::trust::check_agent_output(&target, &crate::trust::OutputPolicy::current())
+    } else {
+        crate::trust::check_not_input_binary(&target)?;
+        Ok(out)
+    }
+}
 
 #[cfg(test)]
 mod tests {

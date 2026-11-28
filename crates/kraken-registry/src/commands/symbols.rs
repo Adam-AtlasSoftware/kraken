@@ -903,12 +903,13 @@ impl Command for SymbolsExport {
 
         match args.path {
             Some(p) => {
-                let path = PathBuf::from(&p);
-                let path = if path.is_absolute() {
-                    path
-                } else {
-                    project.dir().join(path)
-                };
+                let path = crate::commands::patch::checked_output_path(
+                    &project,
+                    ctx,
+                    "path",
+                    &p,
+                    args.overwrite,
+                )?;
                 let overwrite = args.overwrite;
                 let shown = path.display().to_string();
                 tokio::task::spawn_blocking(move || {

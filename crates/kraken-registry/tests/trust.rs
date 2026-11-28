@@ -366,3 +366,41 @@ async fn an_agents_patch_export_keeps_to_ordinary_new_files() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn other_exports_keep_off_the_binary_and_project_files() {
+    let env = Setup::new(tiny()).start().await;
+    let before = std::fs::read(&env.binary).expect("binary");
+    let binary = env.binary.to_str().unwrap().to_string();
+    // symbols_export writes files only for people; nobody writes over the binary.
+    for (cmd, args) in [(
+        "symbols_export",
+        json!({"format": "csv", "path": binary, "overwrite": true}),
+    )] {
+        let e = env.err(&approving(user()), cmd, args.clone()).await;
+        assert!(
+            e.message.contains("original binary"),
+            "{cmd}: {}",
+            e.message
+        );
+    }
+    assert_eq!(std::fs::read(&env.binary).expect("binary"), before);
+
+    // patch_export_diff follows the agent output policy.
+    let a = approving(agent("r"));
+    for path in [binary.as_str(), "meta.json"] {
+        let e = env
+            .err(
+                &a,
+                "patch_export_diff",
+                json!({"output_path": path, "format": "ips", "overwrite": true}),
+            )
+            .await;
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{path}: {e}");
+        assert!(
+            e.message.contains("original binary") || e.message.contains("project files"),
+            "{path}: {}",
+            e.message
+        );
+    }
+}

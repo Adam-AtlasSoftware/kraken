@@ -169,7 +169,7 @@ impl Command for PatchExportDiff {
     async fn run(
         &self,
         s: &Session,
-        _ctx: &CallContext,
+        ctx: &CallContext,
         args: PatchExportDiffArgs,
     ) -> Result<PatchExportDiffOut, ProtoError> {
         if args.output_path.trim().is_empty() {
@@ -190,7 +190,13 @@ impl Command for PatchExportDiff {
         };
         let project = s.project()?;
         let binary = PathBuf::from(project.meta().binary_path);
-        let out = resolve_path(&project, &args.output_path);
+        let out = crate::commands::patch::checked_output_path(
+            &project,
+            ctx,
+            "output_path",
+            &args.output_path,
+            args.overwrite,
+        )?;
         let group = args.group.clone();
         let patches = project
             .with_store(move |st| {
