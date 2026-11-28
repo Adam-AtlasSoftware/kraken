@@ -37,12 +37,55 @@ cc() { # target crt source object
   "$CLANG_CL" "--target=$1" "/$2" "${CFLAGS[@]}" "${INC[@]}" "$3" "/Fo$4"
 }
 
+# The static UCRT (libucrt.lib) lists the functions it takes the address of in `.gfids$x`
+# sections: a relocation to each function, a form link.exe reads. lld-link reads only the
+# `.gfids$y` form (an array of symbol indices), so those functions (the runtime's initializer and
+# terminator tables) were left out of the CFG table, and a real Windows stopped the program at the
+# first guarded call into one (0xC0000409; wine does not check CFG). The static programs link a
+# copy of the library with each `.gfids$x` section rewritten as `.gfids$y`: the symbol index of
+# each relocation stored where the relocation points, which lists the same functions.
+ucrt_for_lld() { # arch: prints the directory of the fixed copy
+  local dir=.build/ucrt-$1
+  mkdir -p "$dir"
+  python3 -I - "$XWIN/sdk/lib/ucrt/$1/libucrt.lib" "$dir/libucrt.lib" <<'EOF'
+import struct, sys
+data = bytearray(open(sys.argv[1], "rb").read())
+if data[:8] != b"!<arch>\n":
+    sys.exit("not an archive: " + sys.argv[1])
+fixed, at = 0, 8
+while at + 60 <= len(data):
+    size = int(data[at + 48:at + 58].decode().strip())
+    obj = at + 60
+    machine, nsec = struct.unpack_from("<HH", data, obj)
+    if machine in (0x8664, 0x14C) and size >= 20:  # an object, not an import entry or a table
+        optsz = struct.unpack_from("<H", data, obj + 16)[0]
+        for i in range(nsec):
+            sh = obj + 20 + optsz + 40 * i
+            if bytes(data[sh:sh + 8]) != b".gfids$x":
+                continue
+            raw_size, raw, relocs = struct.unpack_from("<III", data, sh + 16)
+            nrel = struct.unpack_from("<H", data, sh + 32)[0]
+            if raw_size != 4 * nrel:
+                sys.exit(f"unexpected .gfids$x layout at {sh:#x}")
+            for r in range(nrel):
+                va, sym, _typ = struct.unpack_from("<IIH", data, obj + relocs + 10 * r)
+                struct.pack_into("<I", data, obj + raw + va, sym)
+            data[sh:sh + 8] = b".gfids$y"
+            fixed += 1
+    at = obj + size + (size & 1)
+if fixed == 0:
+    sys.exit("no .gfids$x sections in " + sys.argv[1])
+open(sys.argv[2], "wb").write(data)
+EOF
+  echo "$dir"
+}
+
 link() { # arch output pdb [args...]
   local arch=$1 out=$2 pdb=$3
   shift 3
   "$LLD_LINK" /nologo /DEBUG /PDB:"$pdb" /PDBALTPATH:%_PDB% /PDBSOURCEPATH:. /GUARD:CF \
     /DYNAMICBASE /NXCOMPAT /OPT:REF /OPT:ICF /Brepro /SUBSYSTEM:CONSOLE /IGNORE:4099 \
-    /LIBPATH:"$XWIN/crt/lib/$arch" /LIBPATH:"$XWIN/sdk/lib/um/$arch" \
+    ${UCRT:+/LIBPATH:"$UCRT"} /LIBPATH:"$XWIN/crt/lib/$arch" /LIBPATH:"$XWIN/sdk/lib/um/$arch" \
     /LIBPATH:"$XWIN/sdk/lib/ucrt/$arch" /OUT:"$out" "$@"
 }
 
@@ -52,7 +95,8 @@ for pair in x86_64-pc-windows-msvc:x86_64:x64:0x140000000 i686-pc-windows-msvc:x
   mkdir -p "$b"
   cc "$target" MT src/gate.cpp "$b/gate.obj"
   cc "$target" MT src/gate_checks.cpp "$b/gate_checks.obj"
-  link "$arch" "bin/gate-$name.exe" "bin/gate-$name.pdb" "$b/gate.obj" "$b/gate_checks.obj"
+  UCRT=$(ucrt_for_lld "$arch") link "$arch" "bin/gate-$name.exe" "bin/gate-$name.pdb" \
+    "$b/gate.obj" "$b/gate_checks.obj"
 
   cc "$target" MD src/gatelib.cpp "$b/gatelib.obj"
   link "$arch" "bin/gatelib-$name.dll" "bin/gatelib-$name.pdb" /DLL /BASE:"$base" \

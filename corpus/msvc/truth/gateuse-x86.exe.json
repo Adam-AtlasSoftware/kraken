@@ -1,7 +1,7 @@
 {
   "binary": "gateuse-x86.exe",
   "ground_truth_from": "gateuse-x86.exe",
-  "sha256": "ca6fa1b3093f4f7a7b524d2958cdeb7fa16c3de51a856c32275440e7909fa042",
+  "sha256": "6d814b337a504452efb8d08d99ddbce973df6fda94d58229c697e05dd3beef52",
   "source_file": "msvc/src/gateuse.cpp",
   "opt": "O2",
   "arch": "x86",

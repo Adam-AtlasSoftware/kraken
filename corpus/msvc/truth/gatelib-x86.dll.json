@@ -1,7 +1,7 @@
 {
   "binary": "gatelib-x86.dll",
   "ground_truth_from": "gatelib-x86.dll",
-  "sha256": "c71ec77f5e9585ed3f46ad470b39919e9f5c13f033511c251d0759566af32a10",
+  "sha256": "76c9078d6c332c946e2266445b17a18850e2d991e343fc17999607a3154cbe66",
   "source_file": "msvc/src/gatelib.cpp",
   "opt": "O2",
   "arch": "x86",

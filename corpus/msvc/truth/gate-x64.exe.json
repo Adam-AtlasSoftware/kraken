@@ -1,7 +1,7 @@
 {
   "binary": "gate-x64.exe",
   "ground_truth_from": "gate-x64.exe",
-  "sha256": "deabea420a79d001419e4fada2d7284bad1acc8819e0233d30da5df6cb1b5a51",
+  "sha256": "5477ef1ca85c6db55f9da3843fbea41987e88af2f0376cfd73df261befc97bdc",
   "source_file": "msvc/src/gate.cpp msvc/src/gate_checks.cpp",
   "opt": "O2",
   "arch": "x64",

@@ -63,7 +63,10 @@ MSVC C/C++ runtime and the Windows SDK as the `xwin` tool lays them out (version
 `msvc/TOOLCHAIN.txt`; the splat is not committed: `cargo install xwin --locked`, then `xwin
 --accept-license --arch x86_64,x86 splat --output ~/.cache/kraken-dev/xwin`). `/O2 /GS /guard:cf
 /EHsc /GR /Zi`, linked `/DYNAMICBASE /GUARD:CF /OPT:REF /OPT:ICF /Brepro` with a PDB beside each
-image, for x86-64 (`-x64`) and 32-bit x86 (`-x86`):
+image, for x86-64 (`-x64`) and 32-bit x86 (`-x86`). The static programs link a copy of the static
+UCRT whose objects lose their `/guard:cf` mark: lld-link does not read the form in which they
+list their address-taken functions, which left those out of the CFG table, and real Windows
+stopped the programs at startup (see `msvc/build.sh`):
 
 | program | shape it exercises |
 |---|---|
