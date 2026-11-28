@@ -354,9 +354,81 @@ pub fn spawn_krakend(opts: &StartOptions) -> Result<Child, DaemonError> {
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
+        cmd.spawn()
+            .map_err(|e| DaemonError::NoBinary(format!("{}: {e}", path.display())))
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A console of its own that is never shown, and a process group of its own: closing
+        // the terminal or pressing Ctrl+C in it stops `kraken`, not the daemon, and a daemon
+        // started from the window opens no console window.
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        let _guard = win_inherit::StdHandlesPrivate::new();
+        cmd.spawn()
+            .map_err(|e| DaemonError::NoBinary(format!("{}: {e}", path.display())))
+    }
+    #[cfg(not(any(unix, windows)))]
     cmd.spawn()
         .map_err(|e| DaemonError::NoBinary(format!("{}: {e}", path.display())))
+}
+
+/// Windows starts a child with every inheritable handle of the parent. The standard handles of
+/// `kraken` are usually the caller's pipes (a script, Claude Code's shell tool, `kraken mcp`'s
+/// client), and a daemon that held them would keep the caller waiting for end of output until
+/// the daemon exits. They are made private for the moment the daemon starts.
+#[cfg(windows)]
+mod win_inherit {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+
+    use windows_sys::Win32::Foundation::{
+        GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    };
+
+    pub(super) struct StdHandlesPrivate {
+        restore: Vec<RawHandle>,
+    }
+
+    impl StdHandlesPrivate {
+        pub(super) fn new() -> Self {
+            let mut restore = Vec::new();
+            let handles = [
+                std::io::stdin().as_raw_handle(),
+                std::io::stdout().as_raw_handle(),
+                std::io::stderr().as_raw_handle(),
+            ];
+            for h in handles {
+                if h.is_null() || restore.contains(&h) {
+                    continue;
+                }
+                let mut flags = 0u32;
+                // SAFETY: `h` is one of this process's standard handles; both calls only read
+                // or change its inheritance flag and fail harmlessly on an invalid handle.
+                unsafe {
+                    if GetHandleInformation(h as HANDLE, &mut flags) != 0
+                        && flags & HANDLE_FLAG_INHERIT != 0
+                        && SetHandleInformation(h as HANDLE, HANDLE_FLAG_INHERIT, 0) != 0
+                    {
+                        restore.push(h);
+                    }
+                }
+            }
+            StdHandlesPrivate { restore }
+        }
+    }
+
+    impl Drop for StdHandlesPrivate {
+        fn drop(&mut self) {
+            for &h in &self.restore {
+                // SAFETY: as above; puts back the flag this guard cleared.
+                unsafe {
+                    SetHandleInformation(h as HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                }
+            }
+        }
+    }
 }
 
 fn to_proto(e: ClientError) -> ProtoError {

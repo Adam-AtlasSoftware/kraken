@@ -1,8 +1,8 @@
 //! Where agent support files live.
 //!
 //! Everything KRAKEN downloads for agents (a private Node.js, the npm adapters, the npm cache)
-//! lives under `<data dir>/agents`, where the data dir is `$XDG_DATA_HOME/kraken` or
-//! `~/.local/share/kraken`. Nothing is installed globally.
+//! lives under `<data dir>/agents`, where the data dir is `$XDG_DATA_HOME/kraken`,
+//! `%LOCALAPPDATA%\kraken` on Windows, or `~/.local/share/kraken`. Nothing is installed globally.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,18 +21,15 @@ impl AgentPaths {
         }
     }
 
-    /// `$XDG_DATA_HOME/kraken/agents`, else `$HOME/.local/share/kraken/agents`.
+    /// `$XDG_DATA_HOME/kraken/agents`, else (Windows) `%LOCALAPPDATA%\kraken\agents`, else
+    /// `$HOME/.local/share/kraken/agents`: KRAKEN's one data dir.
     pub fn from_env() -> Option<Self> {
         Self::from_env_with(&|k| std::env::var_os(k))
     }
 
     /// [`from_env`](Self::from_env) with an injectable environment.
     pub fn from_env_with(env: &dyn Fn(&str) -> Option<OsString>) -> Option<Self> {
-        let non_empty = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let base = non_empty("XDG_DATA_HOME")
-            .filter(|p| p.is_absolute())
-            .or_else(|| non_empty("HOME").map(|h| h.join(".local/share")))?;
-        Some(Self::in_data_dir(base.join("kraken")))
+        kraken_host::llama_setup::data_dir_with(env).map(Self::in_data_dir)
     }
 
     /// The root (`<data dir>/agents`).

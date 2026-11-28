@@ -204,6 +204,17 @@ pub fn builtin_profile(id: &str) -> Option<AgentProfile> {
 }
 
 fn allowed(name: &str, pattern: &str) -> bool {
+    // Windows variable names ignore case, and the system spells them its own way (`Path`,
+    // `SystemRoot`): matched exactly, those were dropped and Node.js could not even seed its
+    // random number generator.
+    if cfg!(windows) {
+        let name = name.to_ascii_uppercase();
+        let pattern = pattern.to_ascii_uppercase();
+        return match pattern.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == pattern,
+        };
+    }
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
         None => name == pattern,
