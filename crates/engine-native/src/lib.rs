@@ -56,7 +56,7 @@ pub mod worker;
 
 pub use engine::{
     BUILD, DEFAULT_DECOMPILE_TIMEOUT, InProcessEngine, NativeConfig, NativeStats, SOURCE_TAG,
-    compiled_specs_dir, has_specs,
+    compiled_specs_dir, has_specs, missing_spec_message, sla_for_language,
 };
 pub use native::NativeEngine;
 pub use worker::{Isolation, WorkerOptions};

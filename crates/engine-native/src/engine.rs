@@ -159,6 +159,52 @@ pub fn has_specs(root: &Path) -> bool {
         .is_file()
 }
 
+/// The processor directory and compiled `.sla` file the language `id` needs, for the languages
+/// the native engine opens.
+pub fn sla_for_language(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "AARCH64:LE:64:AppleSilicon" => Some(("AARCH64", "AARCH64_AppleSilicon.sla")),
+        "PowerPC:LE:32:default" => Some(("PowerPC", "ppc_32_le.sla")),
+        _ => crate::raw::sla_file(id),
+    }
+}
+
+/// Why the spec tree `root` cannot open language `id`: the path looked in, the file missing and
+/// what to do about it. The worker has no environment, so the advice does not depend on it.
+pub fn missing_spec_message(root: &Path, id: &str) -> String {
+    let looked = if !root.is_dir() {
+        format!("the folder {} does not exist", root.display())
+    } else {
+        match sla_for_language(id) {
+            Some((processor, sla)) => {
+                let file = root
+                    .join("Ghidra/Processors")
+                    .join(processor)
+                    .join("data/languages")
+                    .join(sla);
+                if file.is_file() {
+                    format!(
+                        "{} is there but its language definitions (.ldefs) are not",
+                        file.display()
+                    )
+                } else {
+                    format!("{} is missing", file.display())
+                }
+            }
+            None => format!(
+                "no processor under {} defines it",
+                root.join("Ghidra/Processors").display()
+            ),
+        }
+    };
+    format!(
+        "no Sleigh specification for {id} under {}: {looked}. Next step: run `kraken setup \
+         --native` to install the compiled specifications, or point KRAKEN_NATIVE_SPECS (or \
+         `native_specs` in the configuration) at a spec tree that has them, or unset it",
+        root.display()
+    )
+}
+
 /// A function table: functions by entry, and the function each body instruction belongs to.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Funcs {
@@ -1126,15 +1172,17 @@ fn build_program(
             ),
         ));
     }
+    if !config.spec_root.is_dir() {
+        return Err(ProtoError::new(
+            ErrorCode::Unsupported,
+            missing_spec_message(&config.spec_root, loaded.language.id),
+        ));
+    }
     engine_native_sys::start(&config.spec_root).map_err(native)?;
     if !engine_native_sys::has_language(loaded.language.id).map_err(native)? {
         return Err(ProtoError::new(
             ErrorCode::Unsupported,
-            format!(
-                "no Sleigh specification for {} under {}",
-                loaded.language.id,
-                config.spec_root.display()
-            ),
+            missing_spec_message(&config.spec_root, loaded.language.id),
         ));
     }
     let mut session = Session::new(
@@ -2311,6 +2359,39 @@ fn parameter_storage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_spec_names_the_path_the_file_and_the_next_step() {
+        let t = tempfile::tempdir().expect("tempdir");
+        let root = t.path().join("specs");
+
+        let m = missing_spec_message(&root, "x86:LE:64:default");
+        assert!(m.contains(&root.display().to_string()), "{m}");
+        assert!(m.contains("does not exist"), "{m}");
+        assert!(m.contains("kraken setup --native"), "{m}");
+        assert!(m.contains("KRAKEN_NATIVE_SPECS"), "{m}");
+
+        let langs = root.join("Ghidra/Processors/x86/data/languages");
+        std::fs::create_dir_all(&langs).expect("mkdir");
+        let m = missing_spec_message(&root, "x86:LE:32:default");
+        assert!(
+            m.contains(&langs.join("x86.sla").display().to_string()),
+            "{m}"
+        );
+        assert!(m.contains("is missing"), "{m}");
+        assert!(m.contains("x86:LE:32:default"), "{m}");
+
+        std::fs::write(langs.join("x86.sla"), b"").expect("write");
+        let m = missing_spec_message(&root, "x86:LE:32:default");
+        assert!(m.contains(".ldefs"), "{m}");
+
+        let m = missing_spec_message(&root, "z80:LE:16:default");
+        assert!(m.contains("no processor under"), "{m}");
+        assert_eq!(
+            sla_for_language("AARCH64:LE:64:AppleSilicon"),
+            Some(("AARCH64", "AARCH64_AppleSilicon.sla"))
+        );
+    }
 
     #[test]
     fn signature_is_the_declaration() {
