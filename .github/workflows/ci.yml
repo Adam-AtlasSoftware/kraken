@@ -352,7 +352,7 @@ jobs:
           path: |
             ~/.cache/kraken-dev/ghidra-src
             ~/.cache/kraken-dev/native-sla
-          key: kraken-dev-native-${{ runner.os }}-${{ hashFiles('xtask/src/native_src.rs', 'xtask/src/native_sla.rs') }}
+          key: kraken-dev-native-${{ runner.os }}-${{ hashFiles('xtask/src/native_src.rs', 'xtask/src/native_sla.rs', 'crates/engine-native-sys/longfix.rs') }}
       - name: Fetch the native engine sources and compile its Sleigh files
         if: runner.os == 'Windows'
         shell: bash
