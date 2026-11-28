@@ -221,8 +221,13 @@ async fn names_prototypes_and_types_survive_a_dwarf_export() {
         }
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
+    // The command goes in a script: some Windows builds of gdb split an `-ex` argument at spaces.
+    let script = tmp.path().join("list.gdb");
+    std::fs::write(&script, "info functions calc_eval|pair_sum\n").expect("gdb script");
     if let Ok(o) = std::process::Command::new("gdb")
-        .args(["-batch", "-ex", "info functions calc_eval|pair_sum"])
+        .arg("-batch")
+        .arg("-x")
+        .arg(&script)
         .arg(&debug)
         .output()
     {
