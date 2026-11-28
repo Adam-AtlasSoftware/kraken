@@ -188,6 +188,7 @@ impl Fixture {
         .with_target(TARGET)
     }
 
+    #[cfg(unix)]
     fn script_updater(&self) -> HostUpdater {
         self.updater(InstallKind::Script {
             prefix: self.prefix.clone(),

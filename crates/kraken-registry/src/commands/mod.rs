@@ -531,7 +531,9 @@ pub fn register_all(r: &mut Registry) {
 /// Debug sessions need the Unix sandbox; elsewhere the table is empty and there are no commands.
 #[cfg(not(unix))]
 #[derive(Clone, Default, Debug)]
-pub struct DebugTable;
+pub struct DebugTable {
+    _none: (),
+}
 
 #[cfg(not(unix))]
 impl DebugTable {

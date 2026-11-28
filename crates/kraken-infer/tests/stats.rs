@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use kraken_infer::port::pick_free_port;
 use kraken_infer::stats::{StatsKind, StatsSampler, SystemEnv, Target};
 use kraken_infer::{ManagedProcess, Phase, ProcessSpec};
-use kraken_proto::infer::{ModelState, TokSource};
+use kraken_proto::infer::ModelState;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_kraken-fake-server");
 const T: Duration = Duration::from_secs(20);
@@ -62,7 +62,10 @@ async fn sampler_reads_prometheus_counters_from_the_fake_server() {
     let st = s.snapshot("m").unwrap();
     let rate = st.tok_s.expect("rate after two scrapes");
     assert!((rate - 100.0).abs() < 1.0, "rate {rate}");
-    assert_eq!(st.tok_s_source, Some(TokSource::Engine));
+    assert_eq!(
+        st.tok_s_source,
+        Some(kraken_proto::infer::TokSource::Engine)
+    );
     assert!(st.ram_bytes > 0, "RAM of the fake server process");
     p.stop().await;
 }

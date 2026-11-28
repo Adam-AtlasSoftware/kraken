@@ -378,6 +378,7 @@ fn emulators_suggested_by_the_format_detector_are_in_the_catalogue() {
 
 // ---- sysroot and toolchain recipes ----
 
+#[cfg(unix)]
 /// A hand-built Debian package: `ar` holding `debian-binary`, a control member and a data tar
 /// (xz-compressed) with `files` (path, content) and `links` (path, target).
 fn deb_with(files: &[(&str, &[u8])], links: &[(&str, &str)], data_name: &str) -> Vec<u8> {
@@ -434,6 +435,7 @@ fn deb_with(files: &[(&str, &[u8])], links: &[(&str, &str)], data_name: &str) ->
     out
 }
 
+#[cfg(unix)]
 fn sysroot_manifest(libc: &[u8], gcc: &[u8], bad_hash: bool) -> String {
     let h = |b: &[u8]| if bad_hash { "0".repeat(64) } else { sha(b) };
     format!(
@@ -467,6 +469,7 @@ format = "deb"
     )
 }
 
+#[cfg(unix)]
 fn sysroot_fixture(data_member: &str, bad_hash: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let libc = deb_with(
@@ -503,6 +506,7 @@ fn sysroot_fixture(data_member: &str, bad_hash: bool) -> Fixture {
     }
 }
 
+#[cfg(unix)]
 fn view(c: &Integrations, id: &str) -> IntegrationView {
     c.list().unwrap().into_iter().find(|v| v.id == id).unwrap()
 }
@@ -644,6 +648,7 @@ fn sysroot_and_toolchain_manifests_are_linted() {
     assert!(parse_text(&ok).is_ok());
 }
 
+#[cfg(unix)]
 /// A stand-in for `rustup-init` that records how it was run and makes the files a real one
 /// would.
 const FAKE_RUSTUP: &[u8] = b"#!/bin/sh\n\
@@ -653,6 +658,7 @@ mkdir -p \"$CARGO_HOME/bin\" \"$RUSTUP_HOME/toolchains/1.2.3-x86_64-unknown-linu
 printf '#!/bin/sh\\necho cargo 1.2.3\\n' > \"$CARGO_HOME/bin/cargo\"\n\
 chmod +x \"$CARGO_HOME/bin/cargo\"\n";
 
+#[cfg(unix)]
 fn toolchain_fixture(rustup: &[u8]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let user = dir.path().join("emulators.d");

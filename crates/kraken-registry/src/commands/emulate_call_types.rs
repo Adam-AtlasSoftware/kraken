@@ -48,6 +48,7 @@ pub enum IntText {
 }
 
 impl IntText {
+    #[cfg_attr(not(unix), expect(dead_code, reason = "emulate_call is Unix only"))]
     pub(crate) fn parse(&self) -> Option<i128> {
         match self {
             IntText::Num(n) => Some(i128::from(*n)),

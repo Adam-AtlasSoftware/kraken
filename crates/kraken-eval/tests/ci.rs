@@ -365,6 +365,7 @@ async fn the_fake_terminal_agent_gives_the_same_scores_as_the_cassette() {
 
 /// `target/<profile>` from the directory of a test executable: `<profile>/deps` before cargo
 /// 1.100, `<profile>/build/<pkg>/<hash>/out` since.
+#[cfg(unix)]
 fn cargo_profile_dir(dir: &Path) -> Option<&Path> {
     if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|b| b.ends_with("build")) {
         dir.ancestors().nth(4)
