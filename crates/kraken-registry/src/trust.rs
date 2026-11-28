@@ -92,7 +92,7 @@ fn location_problem(resolved: &Path, home: Option<&Path>) -> Option<&'static str
     let home = home?;
     let home = kraken_proto::fspath::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     let rest = resolved.strip_prefix(&home).ok()?;
-    if in_windows_temp(resolved) {
+    if in_windows_temp(resolved, &home) {
         return None;
     }
     if rest
@@ -295,11 +295,12 @@ fn in_user_programs(resolved: &Path, home: Option<&Path>) -> bool {
 }
 
 /// True for a path in the temporary folder on Windows, which lies inside the home directory
-/// (`AppData\Local\Temp`) but holds no settings or credentials.
-fn in_windows_temp(resolved: &Path) -> bool {
+/// (`AppData\Local\Temp`) but holds no settings or credentials. A home directory that is itself
+/// inside the temporary folder gets no exception: its hidden folders are refused as anywhere.
+fn in_windows_temp(resolved: &Path, home: &Path) -> bool {
     cfg!(windows)
         && kraken_proto::fspath::canonicalize(std::env::temp_dir())
-            .is_ok_and(|t| resolved.starts_with(t))
+            .is_ok_and(|t| resolved.starts_with(&t) && !home.starts_with(&t))
 }
 
 /// [`check_agent_path_in`] with the home directory of the current user.
