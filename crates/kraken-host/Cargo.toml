@@ -13,7 +13,6 @@ engine-dotnet = { path = "../engine-dotnet", version = "0.4.1" }
 engine-ghidra = { path = "../engine-ghidra", version = "0.4.1" }
 engine-native = { path = "../engine-native", version = "0.4.1" }
 engine-native-sys = { path = "../engine-native-sys", version = "0.4.1" }
-filetime = "0.2"
 flate2 = "1.1.10"
 kraken-engine = { path = "../kraken-engine", version = "0.4.1" }
 kraken-infer = { path = "../kraken-infer", version = "0.4.1" }
