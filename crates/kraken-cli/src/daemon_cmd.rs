@@ -77,6 +77,21 @@ fn secs(n: u64) -> String {
     }
 }
 
+/// What an engine's confinement report amounts to, for the status line.
+fn confinement_note(conf: &Value) -> String {
+    let flag = |key: &str| conf.get(key).and_then(Value::as_bool);
+    match flag("filesystem") {
+        Some(true) => ", confined (Landlock)".to_string(),
+        Some(false)
+            if flag("low_integrity") == Some(true) && flag("restricted_token") == Some(true) =>
+        {
+            ", confined (Windows low integrity: writes limited; reads and network not)".to_string()
+        }
+        Some(false) => ", UNCONFINED".to_string(),
+        None => String::new(),
+    }
+}
+
 fn render_status(st: &Value) -> String {
     let d = &st["daemon"];
     let mut s = format!(
@@ -128,11 +143,7 @@ fn render_status(st: &Value) -> String {
             g["ghidra_version"]
                 .as_str()
                 .map_or(String::new(), |v| format!(", Ghidra {v}")),
-            match conf.get("filesystem") {
-                Some(Value::Bool(true)) => ", confined (Landlock)".to_string(),
-                Some(Value::Bool(false)) => ", UNCONFINED".to_string(),
-                _ => String::new(),
-            },
+            confinement_note(conf),
         ));
     }
     s
@@ -358,4 +369,29 @@ async fn start(env: &CliEnv, json_out: bool, out: &mut dyn Write, err: &mut dyn 
         emit(out, &format!("krakend is already running (pid {pid})\n"));
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_line_says_what_the_sandbox_covers() {
+        assert_eq!(
+            confinement_note(&json!({"filesystem": true})),
+            ", confined (Landlock)"
+        );
+        let win = confinement_note(&json!({
+            "filesystem": false, "low_integrity": true, "restricted_token": true
+        }));
+        assert!(
+            win.contains("Windows low integrity") && win.contains("network not"),
+            "{win}"
+        );
+        assert_eq!(
+            confinement_note(&json!({"filesystem": false, "parent_death_signal": true})),
+            ", UNCONFINED"
+        );
+        assert_eq!(confinement_note(&json!({})), "");
+    }
 }

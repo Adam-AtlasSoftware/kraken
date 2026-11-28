@@ -148,12 +148,24 @@ impl NativeEngine {
         method: &str,
         cancel: &CancellationToken,
     ) -> EngineResult<serde_json::Value> {
+        self.worker_test_hook_with(method, json!({}), cancel).await
+    }
+
+    /// [`NativeEngine::worker_test_hook`] with parameters (`test_probe` takes `write`, a list of
+    /// files to try to create).
+    #[doc(hidden)]
+    pub async fn worker_test_hook_with(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        cancel: &CancellationToken,
+    ) -> EngineResult<serde_json::Value> {
         route!(self,
             _l => {
-                let _ = (method, cancel);
+                let _ = (method, params, cancel);
                 Err(kraken_engine::unsupported("worker test hooks in-process"))
             },
-            w => w.call(method, json!({}), w.request_limits(), cancel).await
+            w => w.call(method, params, w.request_limits(), cancel).await
         )
     }
 }

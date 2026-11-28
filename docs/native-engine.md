@@ -101,9 +101,13 @@ On Windows (x86-64) the same commands work in a checkout with the Visual Studio 
 installed: the decompiler and the Sleigh compiler are built with MSVC (`cargo xtask native-sla`
 finds `cl.exe` itself; set `CXX` and `CC` to use a GCC-style compiler instead), and the pinned
 sources and compiled files go to `%USERPROFILE%\.cache\kraken-dev`. The worker runs as
-`kraken-native-worker.exe`, spoken to over its standard input and output and tied to KRAKEN by a
-job object; Windows has no sandbox around it yet, so it starts only with `allow_unconfined = true`
-(or `KRAKEN_ALLOW_UNCONFINED=1`), as the Ghidra engine does there.
+`kraken-native-worker.exe`, spoken to over its standard input and output, in the Windows sandbox
+(see [Security](security.md#on-windows)): a restricted token at Low integrity that lets it write
+only its home and the engine directory, a job object that kills it with KRAKEN and lets it start
+no other program, no desktop or clipboard. That sandbox does not limit what it reads and does not
+block the network; the engine's status line says so. If the sandbox cannot be set up, the worker
+does not start and the error names the step; `allow_unconfined = true` (or
+`KRAKEN_ALLOW_UNCONFINED=1`) then runs it without the sandbox.
 
 Elsewhere, `kraken setup --native` cannot build anything and prints the exact commands to run in a
 checkout of the repository. Put the compiled files somewhere else with `native_specs` in

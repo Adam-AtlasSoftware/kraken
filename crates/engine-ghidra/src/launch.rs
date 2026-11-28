@@ -172,6 +172,12 @@ mod real {
             #[cfg(windows)]
             args.push("--stdio".into());
             let env = sidecar_env(i, home, &tmp);
+            // Ghidra runs its decompiler as a program of its own (on Windows it stays in the
+            // sidecar's job, with the same token).
+            let options = ConfinementOptions {
+                allow_child_processes: true,
+                ..self.confinement.clone()
+            };
             Ok(SpawnSpec {
                 program: i.java(),
                 args,
@@ -186,7 +192,7 @@ mod real {
                 optional_read_only: sibling_pdbs(&plan.binary),
                 proc_self_read: false,
                 read_write: vec![home.to_path_buf(), plan.project_dir.clone()],
-                options: self.confinement.clone(),
+                options,
             })
         }
     }

@@ -284,11 +284,30 @@ pub fn describe_progress(p: &Progress) -> (String, Option<f32>) {
 /// One line about the sandbox of an engine from its `diagnostics.confinement` object, and
 /// whether the engine is properly confined.
 pub fn confinement_summary(v: &Value) -> (String, bool) {
-    if !v
-        .get("filesystem")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    let flag = |key: &str| v.get(key).and_then(Value::as_bool).unwrap_or(false);
+    if !flag("filesystem") && flag("low_integrity") && flag("restricted_token") {
+        let mut parts = vec!["writes only to its own folders".to_string()];
+        for (key, label) in [
+            ("child_processes_denied", "no other programs"),
+            ("ui_restricted", "no desktop or clipboard"),
+            ("parent_death_signal", "dies with daemon"),
+        ] {
+            if flag(key) {
+                parts.push(label.to_string());
+            }
+        }
+        if let Some(m) = v.get("memory_limit").and_then(Value::as_u64) {
+            parts.push(format!("memory up to {} MiB", m >> 20));
+        }
+        return (
+            format!(
+                "Windows low integrity: {}; can still read your files and use the network",
+                parts.join(", ")
+            ),
+            true,
+        );
+    }
+    if !flag("filesystem") {
         return ("not confined".into(), false);
     }
     let abi = v.get("landlock_abi").and_then(Value::as_u64).unwrap_or(0);
@@ -1181,6 +1200,24 @@ mod tests {
             "{line}"
         );
         let (line, ok) = confinement_summary(&json!({"filesystem": false}));
+        assert!(!ok && line == "not confined");
+        let (line, ok) = confinement_summary(&json!({
+            "filesystem": false, "restricted_token": true, "low_integrity": true,
+            "child_processes_denied": true, "ui_restricted": true, "parent_death_signal": true,
+            "memory_limit": 1073741824u64
+        }));
+        assert!(ok, "{line}");
+        assert!(
+            line.starts_with("Windows low integrity: writes only to its own folders")
+                && line.contains("no other programs")
+                && line.contains("1024 MiB")
+                && line.contains("read your files and use the network"),
+            "{line}"
+        );
+        // the job object alone (allow_unconfined) is not confinement
+        let (line, ok) = confinement_summary(&json!({
+            "filesystem": false, "parent_death_signal": true, "child_processes_denied": true
+        }));
         assert!(!ok && line == "not confined");
     }
 

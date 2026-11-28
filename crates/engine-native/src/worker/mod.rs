@@ -14,9 +14,11 @@
 //! directory) and then replays the edit-log operations and type definitions the worker had
 //! accepted but not yet saved.
 //!
-//! Unix and Windows have the worker (on Windows the protocol runs over the stdin and stdout pipes
-//! and a kill-on-close job object holds the process); elsewhere [`Isolation::Worker`] runs
-//! in-process.
+//! Unix and Windows have the worker. On Windows the protocol runs over the stdin and stdout pipes
+//! and the worker runs in `kraken-sidecar`'s Windows sandbox: a restricted token at Low
+//! integrity (it can write only its home and the state directory), a job object that allows no
+//! second process and kills it with the host, no desktop or clipboard. Reads and the network are
+//! not limited there. Elsewhere [`Isolation::Worker`] runs in-process.
 
 // the wire helpers are only used by the client and server
 #![cfg_attr(not(any(unix, windows)), allow(dead_code))]
@@ -46,7 +48,8 @@ pub const TEST_HOOKS_ARG: &str = "--test-hooks";
 pub const CORE_DUMPS_ARG: &str = "--core-dumps";
 /// Environment variable that lets the worker start where it cannot be confined (`1`, `true`,
 /// `yes` or `on`), the same switch as `allow_unconfined` in KRAKEN's configuration. Read by
-/// [`WorkerOptions::default`]; Windows needs it, having no sandbox for the worker yet.
+/// [`WorkerOptions::default`]. Only for hosts where the sandbox cannot be set up (an old kernel
+/// without Landlock, a locked-down Windows machine).
 pub const ALLOW_UNCONFINED_ENV: &str = "KRAKEN_ALLOW_UNCONFINED";
 
 fn env_allows_unconfined() -> bool {
@@ -81,8 +84,8 @@ pub struct WorkerOptions {
     /// The worker executable; `None` looks at `KRAKEN_NATIVE_WORKER`, then next to the current
     /// executable and in its parent directory (where cargo puts binaries for test executables).
     pub program: Option<PathBuf>,
-    /// Confinement policy (Landlock, seccomp and the network namespace are required unless
-    /// `allow_unconfined` is set).
+    /// Confinement policy (Landlock, seccomp and the network namespace on Linux, the Windows
+    /// sandbox on Windows, are required unless `allow_unconfined` is set).
     pub confinement: ConfinementOptions,
     /// Hard deadline for a request other than opening and decompiling, and for the gap between
     /// two progress events of an analysis job (its idle limit).
