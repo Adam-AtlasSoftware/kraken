@@ -167,7 +167,14 @@ async fn both(s: &Surfaces, tool: &str, args: Value) -> Value {
         "{tool}: success differs\ncli: {cli}\nmcp: {mcp}"
     );
     let (cli, mcp) = (normalise(&cli, s), normalise(&mcp, s));
-    assert_eq!(cli, mcp, "{tool} {args}: outputs differ");
+    // MCP leaves the decompiler's per-span tokens out (kraken-mcp's `slim`); the rest is equal.
+    let mut slim = cli.clone();
+    if matches!(tool, "decompile" | "decompile_patched")
+        && let Some(t) = slim.get_mut("tokens")
+    {
+        *t = Value::Array(Vec::new());
+    }
+    assert_eq!(slim, mcp, "{tool} {args}: outputs differ");
     cli
 }
 
@@ -190,8 +197,26 @@ async fn both_job(s: &Surfaces, tool: &str) -> Value {
     cli
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn every_registry_command_is_identical_over_cli_and_mcp() {
+#[test]
+fn every_registry_command_is_identical_over_cli_and_mcp() {
+    // One very large future (every step inline); a debug build outgrows the 2 MiB test and
+    // worker threads, so both get room.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(16 * 1024 * 1024)
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(Box::pin(every_registry_command_identical()));
+        })
+        .expect("test thread")
+        .join()
+        .expect("the contract steps passed");
+}
+
+async fn every_registry_command_identical() {
     let s = surfaces().await;
     let mut covered = std::collections::BTreeSet::new();
     macro_rules! step {
