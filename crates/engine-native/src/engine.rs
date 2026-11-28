@@ -155,8 +155,17 @@ pub fn bundled_specs_dir() -> Option<PathBuf> {
 
 /// Whether `root` holds the x86-64 Sleigh specification.
 pub fn has_specs(root: &Path) -> bool {
-    root.join("Ghidra/Processors/x86/data/languages/x86-64.sla")
-        .is_file()
+    [
+        "Ghidra",
+        "Processors",
+        "x86",
+        "data",
+        "languages",
+        "x86-64.sla",
+    ]
+    .iter()
+    .fold(root.to_path_buf(), |p, c| p.join(c))
+    .is_file()
 }
 
 /// The processor directory and compiled `.sla` file the language `id` needs, for the languages
@@ -178,9 +187,11 @@ pub fn missing_spec_message(root: &Path, id: &str) -> String {
         match sla_for_language(id) {
             Some((processor, sla)) => {
                 let file = root
-                    .join("Ghidra/Processors")
+                    .join("Ghidra")
+                    .join("Processors")
                     .join(processor)
-                    .join("data/languages")
+                    .join("data")
+                    .join("languages")
                     .join(sla);
                 if file.is_file() {
                     format!(
@@ -193,7 +204,7 @@ pub fn missing_spec_message(root: &Path, id: &str) -> String {
             }
             None => format!(
                 "no processor under {} defines it",
-                root.join("Ghidra/Processors").display()
+                root.join("Ghidra").join("Processors").display()
             ),
         }
     };
@@ -2371,7 +2382,9 @@ mod tests {
         assert!(m.contains("kraken setup --native"), "{m}");
         assert!(m.contains("KRAKEN_NATIVE_SPECS"), "{m}");
 
-        let langs = root.join("Ghidra/Processors/x86/data/languages");
+        let langs = ["Ghidra", "Processors", "x86", "data", "languages"]
+            .iter()
+            .fold(root.clone(), |p, c| p.join(c));
         std::fs::create_dir_all(&langs).expect("mkdir");
         let m = missing_spec_message(&root, "x86:LE:32:default");
         assert!(

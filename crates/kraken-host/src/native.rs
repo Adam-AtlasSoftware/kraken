@@ -155,9 +155,11 @@ pub fn binary_fit_in(path: &Path, specs: Option<&Path>) -> BinaryFit {
     match (specs, sla_of_header(&head[..n])) {
         (Some(root), Some((processor, sla))) => {
             let file = root
-                .join("Ghidra/Processors")
+                .join("Ghidra")
+                .join("Processors")
                 .join(processor)
-                .join("data/languages")
+                .join("data")
+                .join("languages")
                 .join(sla);
             if file.is_file() {
                 Ok(())
@@ -421,9 +423,11 @@ pub fn choose_raw(
             )),
             Some((dir, sla)) => probe.specs.as_deref().and_then(|root| {
                 let f = root
-                    .join("Ghidra/Processors")
+                    .join("Ghidra")
+                    .join("Processors")
                     .join(dir)
-                    .join("data/languages")
+                    .join("data")
+                    .join("languages")
                     .join(sla);
                 (!f.is_file()).then(|| {
                 format!(
