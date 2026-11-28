@@ -1,4 +1,7 @@
 //! KRAKEN desktop GUI.
+// A window program on Windows: started from the Start Menu or Explorer it opens no console
+// window beside it (and no console that would take the daemon with it when closed).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod activity;
 mod ai_activity;
@@ -46,6 +49,22 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use args::{Parsed, RendererChoice};
 
+/// Windows: a window program has no console, so `--help` and argument errors are written to
+/// the terminal it was started from, when there is one.
+fn attach_parent_console() {
+    #[cfg(windows)]
+    {
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        unsafe extern "system" {
+            fn AttachConsole(process_id: u32) -> i32;
+        }
+        // SAFETY: plain Win32 call; failing (no parent console) leaves nothing changed.
+        unsafe {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     // Hidden: act as the scripted ACP agent of the terminal-agent screenshot (see
     // `assist::agent_demo`).
@@ -55,10 +74,12 @@ fn main() -> anyhow::Result<()> {
     let opts = match args::parse(std::env::args().skip(1)) {
         Ok(Parsed::Run(o)) => o,
         Ok(Parsed::Help) => {
+            attach_parent_console();
             println!("{}", args::USAGE);
             return Ok(());
         }
         Err(e) => {
+            attach_parent_console();
             eprintln!("kraken-gui: {e}\n\n{}", args::USAGE);
             std::process::exit(2);
         }
