@@ -693,9 +693,8 @@ impl<'a> GraphView<'a> {
             let first = (((rect.top() - body_top) / row).floor().max(0.0)) as usize;
             let last = ((((rect.bottom() - body_top) / row).ceil()).max(0.0) as usize)
                 .min(block.lines.len());
-            for li in first..last {
+            for (li, line) in block.lines.iter().enumerate().take(last).skip(first) {
                 let y = body_top + li as f32 * row;
-                let line = &block.lines[li];
                 if draw_text {
                     let mut job = LayoutJob::default();
                     job.wrap.max_width = f32::INFINITY;

@@ -800,7 +800,12 @@ pub fn extract_zip(archive: &Path, dest: &Path) -> Result<(), ProvisionError> {
                 dt.minute(),
                 dt.second(),
             );
-            filetime::set_file_mtime(&out, filetime::FileTime::from_unix_time(secs, 0))
+            let time =
+                std::time::UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).unwrap_or(0));
+            File::options()
+                .write(true)
+                .open(&out)
+                .and_then(|f| f.set_modified(time))
                 .map_err(io_err(format!("cannot set the time of {}", out.display())))?;
         }
     }

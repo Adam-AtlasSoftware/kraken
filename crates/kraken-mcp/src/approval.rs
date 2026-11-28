@@ -146,7 +146,7 @@ impl ApprovalRequester for RoundTripApprover {
 /// One call waiting for the person's answer between rounds.
 struct Pending {
     tool: String,
-    args: String,
+    args: Value,
     /// Approved in earlier rounds, not yet used.
     granted: Vec<Grant>,
     /// What this round asks for.
@@ -211,7 +211,7 @@ impl RoundTrips {
                 "this approval round is unknown or expired; call the tool again".into(),
             );
         };
-        if p.tool != tool || p.args != args.to_string() {
+        if p.tool != tool || p.args != *args {
             return Retry::Invalid(
                 "the retry does not match the call that asked for approval; call the tool again"
                     .into(),
@@ -284,7 +284,7 @@ impl RoundTrips {
                 state.clone(),
                 Pending {
                     tool: tool.to_string(),
-                    args: args.to_string(),
+                    args: args.clone(),
                     granted,
                     asking: Grant::of(asked),
                     since: Instant::now(),
@@ -307,7 +307,7 @@ pub(crate) struct PreApproved {
 #[async_trait]
 impl ApprovalRequester for PreApproved {
     async fn request(&self, req: ApprovalRequest) -> ApprovalDecision {
-        if self.allowed.iter().any(|c| *c == req.command) {
+        if self.allowed.contains(&req.command) {
             tracing::info!(command = %req.command, "allowed in advance by `kraken mcp --allow`");
             return ApprovalDecision::Allow;
         }
