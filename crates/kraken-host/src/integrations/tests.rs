@@ -185,6 +185,28 @@ async fn a_wrong_hash_installs_nothing() {
 }
 
 #[tokio::test]
+async fn a_mirror_is_tried_when_the_url_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = zip_with(TOY_ENTRY, SCRIPT);
+    let user = dir.path().join("emulators.d");
+    std::fs::create_dir_all(&user).unwrap();
+    // The primary URL is gone; the first mirror serves other bytes; the second has the pinned ones.
+    let manifest = manifest_for(&zip, false).replace(
+        "url = \"https://example.test/toy.zip\"",
+        "url = \"https://gone.test/toy.zip\"\nmirrors = [\"https://wrong.test/toy.zip\", \"https://example.test/toy.zip\"]",
+    );
+    std::fs::write(user.join("toy.toml"), manifest).unwrap();
+    let mut files = HashMap::new();
+    files.insert("https://wrong.test/toy.zip".to_string(), b"not it".to_vec());
+    files.insert("https://example.test/toy.zip".to_string(), zip);
+    let root = dir.path().join("data/integrations");
+    let c = Integrations::new(root.clone(), Some(user), Arc::new(Canned(files)));
+    let v = c.install("toyemu", true).await.unwrap();
+    assert_eq!(v.status, IntegrationStatus::Ready);
+    assert!(root.join("toyemu").join("1.2").join(TOY_ENTRY).is_file());
+}
+
+#[tokio::test]
 async fn an_entry_without_a_build_cannot_be_installed() {
     let f = fixture(false);
     let err = f.catalogue.install("dolphin", true).await.unwrap_err();
@@ -505,8 +527,11 @@ fn the_shipped_catalogue_has_the_sysroots_and_the_toolchain() {
             .collect();
         assert_eq!(names, ["libc6", "libgcc-s1", "libstdc++6"], "{id}");
         assert!(e.artifact.iter().all(|a| {
-            a.url
-                .starts_with("https://deb.debian.org/debian/pool/main/")
+            a.url.starts_with(
+                "https://snapshot.debian.org/archive/debian/20261030T000000Z/pool/main/",
+            ) && a.mirrors.len() == 1
+                && a.mirrors[0].starts_with("https://deb.debian.org/debian/pool/main/")
+                && a.url.rsplit('/').next() == a.mirrors[0].rsplit('/').next()
         }));
     }
     assert!(!entries.iter().any(|e| e.id.contains("riscv32")));
@@ -765,7 +790,7 @@ fn a_cargo_on_path_is_used_before_anything_is_installed() {
 /// Downloads the real Debian packages and unpacks them. Needs the network:
 /// `cargo test -p kraken-host real_debian -- --ignored`.
 #[tokio::test]
-#[ignore = "downloads about 20 MB from deb.debian.org"]
+#[ignore = "downloads about 20 MB from snapshot.debian.org"]
 async fn real_debian_sysroots_install_for_every_architecture() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("integrations");

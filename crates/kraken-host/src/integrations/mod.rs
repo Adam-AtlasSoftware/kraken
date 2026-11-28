@@ -457,7 +457,7 @@ impl Integrations {
                 .filter(|n| !n.is_empty())
                 .unwrap_or("download")
                 .to_string();
-            let spec = ArtifactSpec {
+            let mut spec = ArtifactSpec {
                 name: e.id.clone(),
                 file_name,
                 url: a.url.clone(),
@@ -487,9 +487,16 @@ impl Integrations {
                     },
                 );
             };
-            let archive = download(&*self.fetcher, &spec, &downloads, &mut on_progress)
-                .await
-                .map_err(|err| ProtoError::new(ErrorCode::Unsupported, err.to_string()))?;
+            let mut result = download(&*self.fetcher, &spec, &downloads, &mut on_progress).await;
+            for mirror in &a.mirrors {
+                if result.is_ok() {
+                    break;
+                }
+                spec.url = mirror.clone();
+                result = download(&*self.fetcher, &spec, &downloads, &mut on_progress).await;
+            }
+            let archive =
+                result.map_err(|err| ProtoError::new(ErrorCode::Unsupported, err.to_string()))?;
             archives.push((a.clone(), archive));
             before += a.size;
         }

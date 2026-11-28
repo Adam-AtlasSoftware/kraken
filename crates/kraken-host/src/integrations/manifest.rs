@@ -175,6 +175,10 @@ pub struct Artifact {
     pub version: String,
     /// `https://` URL of the asset.
     pub url: String,
+    /// Other `https://` URLs of the same bytes, tried in order when `url` fails (the SHA-256 pin
+    /// is checked on whatever is downloaded).
+    #[serde(default)]
+    pub mirrors: Vec<String>,
     /// Lower-case hex SHA-256 of the asset.
     pub sha256: String,
     /// Size in bytes.
@@ -385,8 +389,10 @@ pub fn lint(e: &Entry) -> Result<(), ManifestError> {
         }
     }
     for a in &e.artifact {
-        if !a.url.to_ascii_lowercase().starts_with("https://") {
-            return Err(bad(id, format!("artifact URL {} is not https", a.url)));
+        for url in std::iter::once(&a.url).chain(&a.mirrors) {
+            if !url.to_ascii_lowercase().starts_with("https://") {
+                return Err(bad(id, format!("artifact URL {url} is not https")));
+            }
         }
         let hex = a.sha256.len() == 64
             && a.sha256

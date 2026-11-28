@@ -298,7 +298,7 @@ setup_command!(
     "setup_sysroots",
     "Install the libraries dynamically linked programs need in the emulator (job)",
     "Needs no project. Downloads pinned Debian 13 packages (libc6, libgcc-s1, libstdc++6) for \
-     AArch64, 32-bit ARM, RISC-V 64, 32-bit x86 and x86-64 from deb.debian.org over HTTPS \
+     AArch64, 32-bit ARM, RISC-V 64, 32-bit x86 and x86-64 from snapshot.debian.org over HTTPS \
      (about 20 MB), checks their SHA-256 and unpacks them under KRAKEN's data directory; \
      `emulate_run` and the debugger find them by themselves. There is no riscv32 sysroot \
      (Debian has no such port): RISC-V 32-bit programs run statically linked only. Returns a \
