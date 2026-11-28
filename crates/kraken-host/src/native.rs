@@ -870,7 +870,7 @@ mod tests {
             Isolation::default(),
         )
         .expect("engine");
-        assert_eq!(e.is_isolated(), cfg!(unix));
+        assert!(e.is_isolated());
     }
 
     #[test]
