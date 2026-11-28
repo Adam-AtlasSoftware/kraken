@@ -122,7 +122,7 @@ pub fn bundled_sidecar_candidates(exe: &Path) -> Vec<PathBuf> {
 /// The prebuilt sidecar directory that ships with this release, if there is one.
 pub fn bundled_sidecar() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let exe = exe.canonicalize().unwrap_or(exe);
+    let exe = kraken_proto::fspath::canonicalize(&exe).unwrap_or(exe);
     bundled_sidecar_candidates(&exe)
         .into_iter()
         .find(|p| p.join(SIDECAR_DLL).is_file())

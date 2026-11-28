@@ -173,7 +173,11 @@ async fn a_separate_debug_file_is_found_checked_attached_and_detached() {
     assert_eq!(p["candidates"][0]["source"], "chosen");
     assert_eq!(
         p["best"]["value"].as_str().map(Path::new),
-        Some(debug.canonicalize().expect("canon").as_path())
+        Some(
+            kraken_proto::fspath::canonicalize(&debug)
+                .expect("canon")
+                .as_path()
+        )
     );
 
     // a file of another build is refused, with the reason
@@ -227,7 +231,7 @@ async fn a_separate_debug_file_is_found_checked_attached_and_detached() {
             .expect("json");
     assert_eq!(
         meta["loader"]["debug_file"].as_str().map(PathBuf::from),
-        Some(debug.canonicalize().expect("canon"))
+        Some(kraken_proto::fspath::canonicalize(&debug).expect("canon"))
     );
     let with = named_functions(&r, &s).await;
     assert!(

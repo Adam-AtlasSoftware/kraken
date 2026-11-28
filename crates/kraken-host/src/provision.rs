@@ -1220,7 +1220,7 @@ pub fn bundled_ext_jar_candidates(exe: &Path) -> Vec<PathBuf> {
 /// executable (symlinks resolved) or in `share/kraken`.
 pub fn bundled_ext_jar() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let exe = exe.canonicalize().unwrap_or(exe);
+    let exe = kraken_proto::fspath::canonicalize(&exe).unwrap_or(exe);
     bundled_ext_jar_candidates(&exe)
         .into_iter()
         .find(|p| p.is_file())

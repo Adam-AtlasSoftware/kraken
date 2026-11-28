@@ -198,7 +198,10 @@ fn the_wizard_finds_checks_and_attaches_a_separate_debug_file() {
         ));
     until(&mut k, "the match", |k| has(k, "Matches"));
     assert!(has(&k, "Use this file"));
-    let want = debug.canonicalize().unwrap().to_string_lossy().into_owned();
+    let want = kraken_proto::fspath::canonicalize(&debug)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
         k.h.state().import_wizard().unwrap().debug_file().as_deref(),
         Some(want.as_str())

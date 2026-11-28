@@ -574,7 +574,7 @@ pub fn find_checkout() -> Option<PathBuf> {
                 .flat_map(|d| d.ancestors().map(Path::to_path_buf)),
         )
         .find(|root| root.join("xtask/src/native_src.rs").is_file())
-        .and_then(|root| root.canonicalize().ok())
+        .and_then(|root| kraken_proto::fspath::canonicalize(root).ok())
 }
 
 /// Where `cargo xtask native-src` puts the pinned sources.

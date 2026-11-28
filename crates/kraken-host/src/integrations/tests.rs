@@ -233,7 +233,7 @@ fn use_path_and_remove_forget_without_touching_the_program() {
     assert_eq!(v.source, Some(IntegrationSource::UserPath));
     assert_eq!(
         f.catalogue.launch_spec("toyemu").unwrap().exe,
-        prog.canonicalize().unwrap()
+        kraken_proto::fspath::canonicalize(&prog).unwrap()
     );
     let r = f.catalogue.remove("toyemu").unwrap();
     assert_eq!(r.freed_bytes, 0);

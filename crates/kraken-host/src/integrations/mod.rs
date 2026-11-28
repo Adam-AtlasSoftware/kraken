@@ -856,7 +856,7 @@ impl IntegrationsBackend for Integrations {
 
     fn use_path(&self, id: &str, path: &Path) -> Result<IntegrationView, ProtoError> {
         self.entry(id)?;
-        let path = path.canonicalize().map_err(|e| {
+        let path = kraken_proto::fspath::canonicalize(path).map_err(|e| {
             ProtoError::new(ErrorCode::NotFound, format!("{}: {e}", path.display()))
         })?;
         if !is_program(&path) {
