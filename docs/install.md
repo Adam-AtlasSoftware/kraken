@@ -98,7 +98,7 @@ irm https://raw.githubusercontent.com/Adam-AtlasSoftware/kraken/main/scripts/ins
 A piped script takes no options; to pass some, turn it into a script block first:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adam-AtlasSoftware/kraken/main/scripts/install.ps1))) -Version v0.4.1
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adam-AtlasSoftware/kraken/main/scripts/install.ps1))) -Version v0.5.0
 ```
 
 Options: `-Version vX.Y.Z` (default: the newest release), `-InstallDir <folder>`, `-NoPath`, `-NoShortcut`, `-Proxy <url>`, `-Force` (stop running KRAKEN programs without asking, install over a folder the script did not create, or install the x86-64 build on Windows on ARM). `KRAKEN_VERSION`, `KRAKEN_INSTALL_DIR` and `KRAKEN_PROXY` in the environment do the same for the piped form. Read the script first if you like: [`scripts/install.ps1`](https://github.com/Adam-AtlasSoftware/kraken/blob/main/scripts/install.ps1).

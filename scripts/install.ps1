@@ -9,7 +9,7 @@ One command, in Windows PowerShell 5.1 or PowerShell 7:
 
 With options (a piped script takes no parameters, so make it a script block first):
 
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adam-AtlasSoftware/kraken/main/scripts/install.ps1))) -Version v0.4.1
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adam-AtlasSoftware/kraken/main/scripts/install.ps1))) -Version v0.5.0
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Adam-AtlasSoftware/kraken/main/scripts/install.ps1))) -Uninstall
 
 Or save the file and run `powershell -ExecutionPolicy Bypass -File install.ps1 [options]`.
