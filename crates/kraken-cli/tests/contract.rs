@@ -219,11 +219,21 @@ fn every_registry_command_is_identical_over_cli_and_mcp() {
 async fn every_registry_command_identical() {
     let s = surfaces().await;
     let mut covered = std::collections::BTreeSet::new();
+    // The debugger and emulate_call need the Unix sandbox and are not registered elsewhere, so
+    // neither surface offers them there and their steps are skipped.
+    let available: std::collections::BTreeSet<String> = Registry::standard()
+        .iter()
+        .map(|e| e.spec().name.clone())
+        .collect();
     macro_rules! step {
         ($tool:expr, $args:expr) => {{
             covered.insert($tool.to_string());
-            // Boxed: every step inlined in this one future overflows the test thread's stack.
-            Box::pin(both(&s, $tool, $args)).await
+            if available.contains($tool) {
+                // Boxed: every step inlined in this one future overflows the test thread's stack.
+                Box::pin(both(&s, $tool, $args)).await
+            } else {
+                Value::Null
+            }
         }};
     }
 
