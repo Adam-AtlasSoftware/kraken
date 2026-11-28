@@ -9,11 +9,20 @@
 //! allows it. Spawning fails unless Landlock ABI >= [`MIN_LANDLOCK_ABI`] and seccomp are
 //! available, or `allow_unconfined` is set.
 //!
-//! macOS and Windows have no sidecar confinement yet (macOS `sandbox-exec` and a Windows
-//! AppContainer are decision 71's later work), so they refuse to spawn unless
-//! [`ConfinementOptions::allow_unconfined`] is set. Parent death is still handled there: the JVM
-//! watches the parent pid on macOS (decision 68) and a kill-on-close job object ends it on Windows
-//! (decision 40).
+//! Windows confinement (`WinSandbox`) stacks: a scrubbed environment, a restricted primary token
+//! (every privilege but change-notify removed, administrative groups deny-only) at Low
+//! integrity, so the child can write only the directories it is granted (they get a Low
+//! mandatory label) and cannot open the user's processes for writing; a job object that kills it
+//! when the host lets go, allows no second process (unless
+//! [`ConfinementOptions::allow_child_processes`]), takes away the desktop, clipboard, global
+//! atoms and foreign window handles, and caps memory when asked; process mitigations (no
+//! extension-point DLLs, no remote images, no Low-labelled images). It does not limit reads and
+//! does not block the network, and the report says so. Spawning fails unless the token, the
+//! labels and the job could all be set up, or `allow_unconfined` is set.
+//!
+//! macOS has no sidecar confinement yet (`sandbox-exec` is decision 71's later work), so it
+//! refuses to spawn unless [`ConfinementOptions::allow_unconfined`] is set; the JVM watches the
+//! parent pid there (decision 68).
 
 use std::ffi::OsString;
 use std::fmt;
@@ -24,8 +33,9 @@ use serde::Serialize;
 /// Confinement policy knobs.
 #[derive(Debug, Clone, Default)]
 pub struct ConfinementOptions {
-    /// Run the sidecar even when Landlock is not enforced (or unsupported on this platform).
-    /// Default `false`: starting then fails with a clear error.
+    /// Run the sidecar even when it cannot be confined (Landlock not enforced, the Windows
+    /// sandbox not set up, or no sandbox on this platform). Default `false`: starting then fails
+    /// with a clear error.
     pub allow_unconfined: bool,
     /// Extra read-only paths on top of the built-in set.
     pub extra_read_only: Vec<PathBuf>,
@@ -33,6 +43,13 @@ pub struct ConfinementOptions {
     pub extra_read_write: Vec<PathBuf>,
     /// Do not try `unshare(CLONE_NEWUSER | CLONE_NEWNET)` even when it works.
     pub skip_network_namespace: bool,
+    /// Windows: let the child start other programs (they stay in its job, with its token). The
+    /// Ghidra JVM runs the decompiler as a separate program. Linux leaves exec to Landlock's
+    /// rules.
+    pub allow_child_processes: bool,
+    /// Windows: cap the committed memory of each process of the job, in MiB (`None` or 0: no
+    /// cap).
+    pub memory_limit_mb: Option<u64>,
 }
 
 /// The lowest Landlock ABI accepted without `allow_unconfined`: v3 adds truncate control and v4
@@ -40,12 +57,12 @@ pub struct ConfinementOptions {
 pub const MIN_LANDLOCK_ABI: u32 = 4;
 
 /// The refusal shown on platforms without sidecar confinement.
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn unconfined_refusal() -> String {
-    "sidecar confinement is only implemented on Linux (Landlock, decision 71); macOS sandbox-exec \
-     and the Windows AppContainer are later work. Set ConfinementOptions::allow_unconfined \
-     (`allow_unconfined = true` in the engine config) to run the sidecar unconfined at your own \
-     risk"
+    "sidecar confinement is implemented on Linux (Landlock, decision 71) and Windows (restricted \
+     token, Low integrity, job object); macOS sandbox-exec is later work. Set \
+     ConfinementOptions::allow_unconfined (`allow_unconfined = true` in the engine config) to run \
+     the sidecar unconfined at your own risk"
         .into()
 }
 
@@ -70,6 +87,20 @@ pub struct ConfinementReport {
     /// The child dies with its parent: `PR_SET_PDEATHSIG(SIGKILL)` on Linux, the JVM's parent-pid
     /// watch on macOS, a kill-on-close job object on Windows.
     pub parent_death_signal: bool,
+    /// Windows: the child's token is restricted (no privileges but change-notify,
+    /// administrative groups deny-only).
+    pub restricted_token: bool,
+    /// Windows: the child runs at Low integrity, so it can write only where a Low label allows
+    /// (the directories it was granted) and cannot open the user's processes for writing. Reads
+    /// are not limited.
+    pub low_integrity: bool,
+    /// The child cannot start another process (Windows: the job's one-process limit).
+    pub child_processes_denied: bool,
+    /// Windows: the job takes away the desktop, the clipboard, global atoms and other
+    /// processes' window handles.
+    pub ui_restricted: bool,
+    /// Windows: the job caps each process's committed memory at this many bytes.
+    pub memory_limit: Option<u64>,
 }
 
 impl ConfinementReport {
@@ -84,12 +115,18 @@ impl ConfinementReport {
             sockets_denied: false,
             network_namespace: false,
             parent_death_signal: false,
+            restricted_token: false,
+            low_integrity: false,
+            child_processes_denied: false,
+            ui_restricted: false,
+            memory_limit: None,
         }
     }
 
-    /// Whether filesystem confinement is active.
+    /// Whether the child is confined: Landlock on Linux (reads and writes), or on Windows a
+    /// restricted token at Low integrity (writes only).
     pub fn is_confined(&self) -> bool {
-        self.filesystem
+        self.filesystem || (self.restricted_token && self.low_integrity)
     }
 
     /// Whether every inet family is blocked: either no socket can be created at all (seccomp), or
@@ -102,6 +139,26 @@ impl ConfinementReport {
 
 impl fmt::Display for ConfinementReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_confined() && !self.filesystem {
+            write!(
+                f,
+                "windows low integrity (writes only to granted directories, restricted token"
+            )?;
+            if self.child_processes_denied {
+                write!(f, ", no child processes")?;
+            }
+            if self.ui_restricted {
+                write!(f, ", no desktop or clipboard")?;
+            }
+            if let Some(m) = self.memory_limit {
+                write!(f, ", memory <= {} MiB", m >> 20)?;
+            }
+            return write!(
+                f,
+                "); reads not limited; network not blocked; dies with host={}",
+                self.parent_death_signal
+            );
+        }
         if !self.filesystem {
             write!(f, "UNCONFINED")?;
         } else {
@@ -164,7 +221,7 @@ pub struct SpawnSpec {
 #[cfg(unix)]
 pub use unix::Sandbox;
 #[cfg(windows)]
-pub use windows::WinSandbox;
+pub use windows::{WinSandbox, WinStdin, WinStdout, process_integrity_rid};
 
 #[cfg(unix)]
 mod unix {
@@ -547,6 +604,7 @@ mod unix {
                     sockets_denied: filter.is_some(),
                     network_namespace: netns,
                     parent_death_signal: true,
+                    ..ConfinementReport::none()
                 },
                 ruleset,
                 unshare: netns,
@@ -780,121 +838,9 @@ mod unix {
 }
 
 #[cfg(windows)]
-mod windows {
-    use std::process::Stdio;
-    use std::sync::Arc;
-
-    use kraken_procguard::ProcessGuard;
-    use tokio::process::{ChildStdin, ChildStdout, Command};
-    use tokio::sync::watch;
-    use tokio_util::io::SyncIoBridge;
-
-    use super::{ConfinementReport, ExitInfo, SpawnSpec};
-    use crate::error::SidecarError;
-    use crate::log::LogSink;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    /// A running sidecar on Windows: stdin/stdout pipes carry the protocol, stderr goes to the
-    /// log, and a kill-on-close job object ties the JVM's life to this process.
-    #[derive(Debug)]
-    pub struct WinSandbox {
-        pid: u32,
-        guard: Arc<ProcessGuard>,
-        exit: watch::Receiver<Option<ExitInfo>>,
-        report: ConfinementReport,
-    }
-
-    impl WinSandbox {
-        /// Spawns `spec`; must run inside a Tokio runtime. Refuses unless
-        /// `allow_unconfined` is set, because no Windows confinement exists yet.
-        pub fn spawn(
-            spec: SpawnSpec,
-            log: &LogSink,
-        ) -> Result<(WinSandbox, ChildStdout, ChildStdin), SidecarError> {
-            if !spec.options.allow_unconfined {
-                return Err(SidecarError::Confinement(super::unconfined_refusal()));
-            }
-            let guard = ProcessGuard::new()
-                .map_err(|e| SidecarError::io("creating the sidecar job object", e))?;
-            let mut child = Command::new(&spec.program)
-                .args(&spec.args)
-                .env_clear()
-                .envs(spec.env.iter().map(|(k, v)| (k, v)))
-                .current_dir(&spec.cwd)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .creation_flags(CREATE_NO_WINDOW)
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|e| SidecarError::Spawn(format!("{}: {e}", spec.program.display())))?;
-            let pid = child
-                .id()
-                .ok_or_else(|| SidecarError::Spawn("the sidecar exited immediately".into()))?;
-            guard
-                .assign_pid(pid)
-                .map_err(|e| SidecarError::io("adding the sidecar to its job object", e))?;
-            let (Some(stdin), Some(stdout), Some(stderr)) =
-                (child.stdin.take(), child.stdout.take(), child.stderr.take())
-            else {
-                return Err(SidecarError::Spawn("the sidecar pipes are missing".into()));
-            };
-            let sink = log.clone();
-            drop(tokio::task::spawn_blocking(move || {
-                sink.pump(SyncIoBridge::new(stderr));
-            }));
-            let (exit_tx, exit_rx) = watch::channel(None);
-            drop(tokio::spawn(async move {
-                let info = match child.wait().await {
-                    Ok(st) => ExitInfo {
-                        code: st.code(),
-                        signal: None,
-                    },
-                    Err(_) => ExitInfo {
-                        code: None,
-                        signal: None,
-                    },
-                };
-                let _ = exit_tx.send(Some(info));
-            }));
-            let report = ConfinementReport {
-                parent_death_signal: true,
-                ..ConfinementReport::none()
-            };
-            Ok((
-                WinSandbox {
-                    pid,
-                    guard: Arc::new(guard),
-                    exit: exit_rx,
-                    report,
-                },
-                stdout,
-                stdin,
-            ))
-        }
-
-        /// The child's process id.
-        pub fn pid(&self) -> u32 {
-            self.pid
-        }
-
-        /// What confinement was applied (none, plus the job object).
-        pub fn report(&self) -> &ConfinementReport {
-            &self.report
-        }
-
-        /// A receiver that turns `Some` when the child has exited.
-        pub fn exit_watch(&self) -> watch::Receiver<Option<ExitInfo>> {
-            self.exit.clone()
-        }
-
-        /// Terminates the whole job.
-        pub fn kill(&self) {
-            self.guard.terminate();
-        }
-    }
-}
+mod windows;
+#[cfg(any(windows, test))]
+mod winpolicy;
 
 #[cfg(all(test, target_os = "linux"))]
 use unix::socket_filter as confine_socket_filter;

@@ -26,9 +26,22 @@ fn options() -> WorkerOptions {
         cancel_grace: Duration::from_millis(300),
         ..WorkerOptions::with_program(env!("CARGO_BIN_EXE_kraken-native-worker"))
     };
-    // Windows confines the worker with its job object only, which the spawner calls unconfined
-    o.confinement.allow_unconfined |= cfg!(windows);
+    // the sandbox is required: a host where it cannot be set up fails here rather than running
+    // the worker unconfined. Wine cannot lower a token's integrity, so the sandbox refuses there
+    // and the tests run the worker unconfined (in its job) to cover everything else.
+    o.confinement.allow_unconfined = wine();
     o
+}
+
+fn wine() -> bool {
+    #[cfg(windows)]
+    {
+        under_wine()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 async fn open(opts: WorkerOptions) -> Option<NativeEngine> {
@@ -139,6 +152,7 @@ async fn windows_worker_has_a_scrubbed_environment_and_dies_with_its_engine() {
     assert_ne!(pid, std::process::id());
     let report = e.confinement().expect("report");
     assert!(report.parent_death_signal, "{report}");
+    assert!(report.is_confined() || wine(), "{report}");
     let probe = e
         .worker_test_hook("test_probe", &CancellationToken::new())
         .await
@@ -161,6 +175,124 @@ async fn windows_worker_has_a_scrubbed_environment_and_dies_with_its_engine() {
     );
     drop(e);
     assert!(gone(pid), "the worker outlives its engine");
+}
+
+/// Whether the tests run under Wine, which runs the sandbox's calls but enforces neither
+/// integrity levels nor the job's process limit.
+#[cfg(windows)]
+fn under_wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: both calls only look up a loaded module and one of its exports.
+    unsafe {
+        let module = GetModuleHandleW(ntdll.as_ptr());
+        !module.is_null() && GetProcAddress(module, c"wine_get_version".as_ptr().cast()).is_some()
+    }
+}
+
+/// On Windows the worker runs in the sandbox by default (no `allow_unconfined`), decompiles a
+/// PE, writes its state directory, and cannot write the user's profile or start a program. The
+/// last two need a real Windows (CI's windows-latest); Wine does not enforce them.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn windows_worker_is_confined_and_decompiles_a_pe() {
+    let Some(mut c) = NativeConfig::discover() else {
+        eprintln!("skipped: no Sleigh spec tree");
+        return;
+    };
+    if !NativeEngine::is_usable(&c) {
+        eprintln!("skipped: engine-native-sys was built without the decompiler sources");
+        return;
+    }
+    let state = tempfile::tempdir().unwrap();
+    c.isolation = Isolation::Worker(options());
+    c.state_dir = Some(state.path().to_path_buf());
+    let e = NativeEngine::new(c);
+    let cancel = CancellationToken::new();
+    e.open_binary(
+        &root().join("corpus/pe/bin/switch_vm-x64-O0.exe"),
+        &LoaderSpec::default(),
+        &cancel,
+    )
+    .await
+    .expect("open a PE in the sandboxed worker");
+    let report = e.confinement().expect("report");
+    eprintln!("confinement: {report}");
+    if wine() {
+        // the readback of the token's integrity fails under Wine: the report must say so
+        assert!(!report.is_confined(), "{report}");
+    } else {
+        assert!(report.is_confined(), "{report}");
+        assert!(
+            report.restricted_token && report.low_integrity && report.child_processes_denied,
+            "{report}"
+        );
+    }
+    assert!(
+        !report.network_blocked(),
+        "the report never claims the network: {report}"
+    );
+
+    let functions = e
+        .list_functions(&PageRequest::default(), &cancel)
+        .await
+        .expect("list");
+    let main = functions
+        .items
+        .iter()
+        .find(|f| f.name == "main")
+        .or_else(|| functions.items.first())
+        .expect("a function");
+    let d = e
+        .decompile(&main.locator, &cancel)
+        .await
+        .expect("decompile in the sandbox");
+    assert!(d.text.contains('{'), "{}", d.text);
+
+    // the state directory is writable: a saved edit lands there
+    let Locator::Native { offset: at, .. } = &main.locator else {
+        panic!("a native locator: {:?}", main.locator);
+    };
+    let at = at.0;
+    let op = VersionedLogOp::new(LogOp::Rename {
+        anchor: native(at),
+        old_name: None,
+        new_name: "sandboxed_name".into(),
+    });
+    e.apply(&op, &cancel).await.expect("apply");
+    e.save(&cancel).await.expect("save");
+    assert!(
+        state.path().join("native-state.json").is_file(),
+        "the worker could not write its state directory"
+    );
+
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .expect("USERPROFILE");
+    let in_profile = profile.join(format!("kraken-sandbox-probe-{}", std::process::id()));
+    let in_state = state.path().join("probe");
+    let probe = e
+        .worker_test_hook_with(
+            "test_probe",
+            serde_json::json!({ "write": [in_profile, in_state] }),
+            &cancel,
+        )
+        .await
+        .expect("probe");
+    eprintln!("probe: {probe}");
+    let write = |p: &Path| probe["write"][p.to_string_lossy().as_ref()].clone();
+    assert_eq!(write(&in_state), "ok", "{probe}");
+    if wine() {
+        eprintln!("under Wine: integrity levels and the process limit are not enforced");
+        let _ = std::fs::remove_file(&in_profile);
+        return;
+    }
+    // real Windows
+    assert_eq!(probe["integrity_rid"], 0x1000, "{probe}");
+    assert_ne!(write(&in_profile), "ok", "{probe}");
+    assert!(!in_profile.exists(), "the worker wrote the user's profile");
+    assert_ne!(probe["write_outside_home"], "ok", "{probe}");
+    assert_ne!(probe["spawn_child"], "ok", "{probe}");
 }
 
 #[cfg(target_os = "linux")]

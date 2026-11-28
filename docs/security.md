@@ -13,6 +13,24 @@ Ghidra parses the binary, and parsers have bugs. On Linux, KRAKEN runs Ghidra in
 
 The native engine's decompiler runs in the same kind of confined process (`kraken-native-worker`), which may write only its scratch directory and the project's engine directory. If the kernel cannot enforce Landlock at all, KRAKEN refuses to start the sidecar. Setting `allow_unconfined = true` overrides this; do it only on machines and samples you can afford to lose.
 
+### On Windows
+
+Windows has no Landlock, so the engines (the native engine's worker, the Ghidra sidecar and the .NET sidecar) run in a sandbox built from what Windows gives an ordinary user, without administrator rights:
+
+- **A restricted token at Low integrity.** The process runs with a copy of your token from which every privilege except the one for change notifications is removed and in which the administrative groups (Administrators, Backup Operators and the other built-in ones except Users, the domain's administrative groups) only count for denying access. Its integrity level is Low, so Windows refuses it write access to everything that does not carry a Low label: your files and folders, the registry outside `HKCU\Software\AppDataLow`, and your other processes, which it also cannot open to read their memory or inject code.
+- **Writes only to its own folders.** KRAKEN gives the engine's throwaway home folder and the project directory (for the native engine: its engine directory) a Low label, inherited by everything created inside. Those folders keep the label afterwards.
+- **A job object.** The process dies when KRAKEN lets go of it or exits for any reason. It may not start any other program (the Ghidra sidecar is the exception: Ghidra runs its decompiler as a separate program, which stays in the same job with the same token). It has no access to the desktop, the clipboard, global atoms or other programs' windows, and an unhandled crash ends it without the error-reporting dialog.
+- **Process mitigations.** No extension-point DLLs (AppInit and the like), no programs or libraries loaded from network shares, and (except for the Ghidra sidecar) no library that carries a Low label, so nothing the engine writes into its folders can be loaded as code.
+- **A scrubbed environment** and a private channel (the process's standard input and output pipes), as on Linux.
+
+What it does **not** do, and the status line says so ("reads not limited; network not blocked"):
+
+- **Reads are not limited.** Low integrity stops writes, not reads: a hostile binary that takes over the engine can read the files you can read.
+- **The network is not blocked.** Windows has no per-process network switch for an ordinary user (only an AppContainer without network capabilities, or a firewall rule that needs administrator rights), so a compromised engine could send what it read somewhere.
+- Programs the engine asks to act for it (COM servers, services) run outside its job; Low integrity limits what most of them accept from it, but that is Windows' policy, not KRAKEN's.
+
+If the sandbox cannot be set up (a machine whose policy forbids lowering a token, or project folders on a drive without security labels such as FAT32 or some network shares), KRAKEN refuses to start the engine and says which step failed. `KRAKEN_ALLOW_UNCONFINED=1` (or `allow_unconfined = true`) runs it without the sandbox, as you, inside a kill-on-close job only; open only files you trust then.
+
 ## Agents and the daemon
 
 An AI agent works through KRAKEN's MCP server, and that server talks to the `krakend` daemon. The daemon does not believe what a client says about itself:

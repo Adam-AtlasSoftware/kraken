@@ -55,7 +55,7 @@ Settings live in `~/.config/kraken/config.toml`. For the native path you need no
 | `native_specs` | `KRAKEN_NATIVE_SPECS` | Directory with the compiled Sleigh files of the native engine; default is the tree `kraken setup --native` builds |
 | `native_in_process` | `KRAKEN_NATIVE_IN_PROCESS` | Run the native engine's decompiler inside KRAKEN instead of its confined worker (`kraken-native-worker`). Default `false` |
 | `max_heap_mb` | `KRAKEN_MAX_HEAP_MB` | Upper bound for Ghidra's memory, in MiB |
-| `allow_unconfined` | `KRAKEN_ALLOW_UNCONFINED` | Run Ghidra (and the native engine's worker) without Landlock when the kernel lacks it. Default `false`. Leave it off unless you understand the risk |
+| `allow_unconfined` | `KRAKEN_ALLOW_UNCONFINED` | Run Ghidra (and the native engine's worker and the .NET sidecar) without the sandbox when it cannot be set up: Landlock missing from the kernel, or on Windows a machine that refuses the restricted Low integrity token or the folder labels. Default `false`. Leave it off unless you understand the risk |
 | `per_run_cap` | `KRAKEN_PER_RUN_CAP` | How many edits an AI agent may apply on its own per run before the rest become proposals (default 200) |
 | `projects_root` | `KRAKEN_PROJECTS_ROOT` | Where projects go when you do not give a directory |
 

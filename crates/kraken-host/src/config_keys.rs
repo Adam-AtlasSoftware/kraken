@@ -193,7 +193,7 @@ pub const CONFIG_KEYS: &[ConfigKey] = &[
     key(
         "allow_unconfined",
         "true or false",
-        "Run the sidecar without Landlock confinement when the host lacks it",
+        "Run the engines without their sandbox when it cannot be set up on this host",
         true,
     ),
 ];

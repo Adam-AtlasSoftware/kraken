@@ -320,7 +320,8 @@ pub struct KrakenConfig {
     pub engine_limits: EngineLimits,
     /// Upper bound of the sidecar JVM heap in MiB.
     pub max_heap_mb: Option<u64>,
-    /// Run the sidecar without Landlock confinement when the host lacks it (default false).
+    /// Run the engines without their sandbox when it cannot be set up: no Landlock on Linux, or
+    /// the restricted Low integrity token or folder labels refused on Windows (default false).
     pub allow_unconfined: bool,
     /// Agent edits auto-applied per run before further ones become proposals.
     pub per_run_cap: Option<u32>,

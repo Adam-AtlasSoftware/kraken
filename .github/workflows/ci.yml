@@ -323,8 +323,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       KRAKEN_NO_DAEMON: "1"
-      # Windows has no sandbox for the engines yet: the tests run them with the job object only
-      KRAKEN_ALLOW_UNCONFINED: "1"
+      # No KRAKEN_ALLOW_UNCONFINED: the engines must start in the Windows sandbox (restricted
+      # token at Low integrity, job object), and the sandbox tests below check what it enforces.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -353,6 +353,12 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - run: cargo build --workspace --all-targets
+      # Wine runs these too, but only a real Windows enforces integrity levels and the job's
+      # process limit: no write outside the granted folders, no child process, death with the host.
+      - name: The Windows sandbox
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo test -p kraken-sidecar -- --nocapture sandbox::windows
       - name: The native engine (decompiler built, PE agreement, worker)
         if: runner.os == 'Windows'
         shell: bash

@@ -154,8 +154,10 @@ silently return nothing.
 - **Restarts.** If the sidecar dies, the project has to be reopened; the engine is not restarted
   automatically the way the Ghidra one is. There is no way to cancel a decompile that is already
   running except its timeout (30 seconds).
-- **Other platforms.** The sandbox exists on Linux only, so on macOS and Windows the engine refuses to
-  start unless `allow_unconfined` is set. `kraken setup --dotnet` is Linux x86_64 only.
+- **Other platforms.** On Windows the engine runs in KRAKEN's Windows sandbox (Low integrity: writes
+  only to its home, no other programs; reads and the network are not limited, see
+  [Security](security.md#on-windows)). macOS has no sandbox, so the engine refuses to start there
+  unless `allow_unconfined` is set. `kraken setup --dotnet` is Linux x86_64 only.
 
 ## Where the code lives
 

@@ -287,7 +287,7 @@ async fn handle(
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        "test_hang" | "test_crash" | "test_probe" if state.hooks => test_hook(method).await,
+        "test_hang" | "test_crash" | "test_probe" if state.hooks => test_hook(method, params).await,
         _ => {
             let e = state.engine()?;
             dispatch(state, &e, method, params, c).await
@@ -373,17 +373,18 @@ async fn dispatch(
 }
 
 /// Test-only behaviour, enabled by `--test-hooks`.
-async fn test_hook(method: &str) -> Result<Value, ProtoError> {
+async fn test_hook(method: &str, params: &Value) -> Result<Value, ProtoError> {
     match method {
         // a decompile stuck in one long action: never answers and ignores cancellation
         "test_hang" => std::future::pending().await,
         "test_crash" => std::process::abort(),
-        _ => Ok(probe()),
+        _ => Ok(probe(params)),
     }
 }
 
-/// What the confinement lets this process do.
-fn probe() -> Value {
+/// What the confinement lets this process do. `params.write` lists further files to try to
+/// create (the test passes places the sandbox must keep the worker out of).
+fn probe(params: &Value) -> Value {
     fn res<T>(r: io::Result<T>) -> Value {
         match r {
             Ok(_) => json!("ok"),
@@ -391,7 +392,6 @@ fn probe() -> Value {
         }
     }
     let tmp = std::env::temp_dir();
-    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut probe = json!({
         "tcp_connect": res(std::net::TcpStream::connect_timeout(
             &std::net::SocketAddr::from(([127, 0, 0, 1], 9)),
@@ -415,10 +415,37 @@ fn probe() -> Value {
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
     });
+    probe["write"] = params["write"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|p| (p.to_string(), res(std::fs::write(p, b"x"))))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
     #[cfg(unix)]
     {
         probe["unix_socket"] = res(std::os::unix::net::UnixDatagram::unbound());
         probe["unix_pair"] = res(std::os::unix::net::UnixStream::pair());
+    }
+    #[cfg(windows)]
+    {
+        // the home's parent (the temp directory) has no Low label
+        probe["write_outside_home"] = res(std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .and_then(|h| h.parent().map(|p| p.join("kraken-probe-outside")))
+            .ok_or_else(|| io::Error::other("no USERPROFILE"))
+            .and_then(|p| std::fs::write(p, b"x")));
+        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        probe["spawn_child"] = res(std::process::Command::new(
+            std::path::Path::new(&system_root).join(r"System32\cmd.exe"),
+        )
+        .args(["/c", "exit", "0"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status());
+        probe["integrity_rid"] = json!(kraken_sidecar::sandbox::process_integrity_rid());
     }
     probe
 }

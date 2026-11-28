@@ -39,14 +39,17 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(unix)]
 type Channel = std::os::unix::net::UnixStream;
 #[cfg(windows)]
-type Channel = (tokio::process::ChildStdout, tokio::process::ChildStdin);
+type Channel = (
+    kraken_sidecar::sandbox::WinStdout,
+    kraken_sidecar::sandbox::WinStdin,
+);
 
 #[cfg(unix)]
 fn launch(spec: SpawnSpec, log: &LogSink) -> Result<(Sandbox, Channel), ProtoError> {
     Sandbox::spawn(spec, log).map_err(ProtoError::from)
 }
 
-/// Runs on a blocking thread of the runtime, which the Windows spawner needs for its exit watch.
+/// The Windows spawner hands back the stdout and stdin pipes, which carry the protocol.
 #[cfg(windows)]
 fn launch(spec: SpawnSpec, log: &LogSink) -> Result<(Sandbox, Channel), ProtoError> {
     let (sandbox, stdout, stdin) = Sandbox::spawn(spec, log).map_err(ProtoError::from)?;
