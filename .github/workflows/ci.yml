@@ -20,8 +20,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           components: rustfmt
       - run: cargo fmt --all --check
 
@@ -29,8 +30,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           components: clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -38,7 +40,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       # Downloads every crate source (incl. other platforms') so the notices staleness test runs.
       - run: cargo fetch --locked
       # The rewrite tests run the original function under emulation, which compiles its CPU from
@@ -86,7 +90,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - name: Cache the pinned Ghidra sources and the compiled Sleigh files
         uses: actions/cache@v4
         with:
@@ -130,7 +136,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
 
       - name: Preflight, sandbox support of this runner
         run: |
@@ -220,7 +228,9 @@ jobs:
           - corpus/riscv32
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache the pinned Ghidra sources and the compiled Sleigh tree
         uses: actions/cache@v4
@@ -279,7 +289,9 @@ jobs:
       KRAKEN_NO_DAEMON: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -327,7 +339,9 @@ jobs:
       KRAKEN_ALLOW_UNCONFINED: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
 
       # The native engine builds Ghidra's decompiler with MSVC from the pinned sources; the Sleigh
       # compiler is built with MSVC too (`cargo xtask native-sla` finds cl.exe).
