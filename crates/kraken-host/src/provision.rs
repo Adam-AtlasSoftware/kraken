@@ -781,16 +781,10 @@ pub fn extract_zip(archive: &Path, dest: &Path) -> Result<(), ProvisionError> {
             ));
         }
         budget -= n;
-        drop(f);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = entry.unix_mode().unwrap_or(0o644) & 0o755;
-            fs::set_permissions(&out, fs::Permissions::from_mode(mode | 0o600))
-                .map_err(io_err(format!("cannot chmod {}", out.display())))?;
-        }
         // Ghidra recompiles a `.sla` that is older than its sources, which fails in a read-only
-        // install: keep the archive's modification times.
+        // install: keep the archive's modification times. Set through the handle already open:
+        // reopening the file for writing could leave a writable descriptor in a child forked
+        // meanwhile, and running the file would then fail with "text file busy".
         if let Some(dt) = entry.last_modified() {
             let secs = dos_to_unix_secs(
                 i32::from(dt.year()),
@@ -802,11 +796,16 @@ pub fn extract_zip(archive: &Path, dest: &Path) -> Result<(), ProvisionError> {
             );
             let time =
                 std::time::UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).unwrap_or(0));
-            File::options()
-                .write(true)
-                .open(&out)
-                .and_then(|f| f.set_modified(time))
+            f.set_modified(time)
                 .map_err(io_err(format!("cannot set the time of {}", out.display())))?;
+        }
+        drop(f);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = entry.unix_mode().unwrap_or(0o644) & 0o755;
+            fs::set_permissions(&out, fs::Permissions::from_mode(mode | 0o600))
+                .map_err(io_err(format!("cannot chmod {}", out.display())))?;
         }
     }
     Ok(())
@@ -1099,9 +1098,20 @@ pub fn javac_args(classpath: &[PathBuf], classes: &Path, sources: &[PathBuf]) ->
 }
 
 fn run_tool(cmd: &mut Command, what: &str) -> Result<(), ProvisionError> {
-    let out = cmd
-        .output()
-        .map_err(|e| ProvisionError::Build(format!("cannot run {what}: {e}")))?;
+    // A tool unpacked a moment ago can still be open for writing in a child another thread
+    // forked meanwhile (until that child execs), and running it then fails with "text file
+    // busy": try again shortly.
+    let mut attempt = 0;
+    let out = loop {
+        match cmd.output() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && attempt < 20 => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            r => break r,
+        }
+    }
+    .map_err(|e| ProvisionError::Build(format!("cannot run {what}: {e}")))?;
     if out.status.success() {
         return Ok(());
     }
