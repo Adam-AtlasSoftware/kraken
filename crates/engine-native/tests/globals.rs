@@ -20,6 +20,10 @@ int main(void) { return bump(1) + (int)(pick(2)[0]); }
 "#;
 
 fn build(dir: &Path, name: &str, flags: &[&str]) -> Option<std::path::PathBuf> {
+    // The tests read ELF symbols and DWARF; a `cc` elsewhere (MinGW on Windows) builds a PE.
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
     let src = dir.join("g.c");
     std::fs::write(&src, SOURCE).ok()?;
     let out = dir.join(name);
@@ -32,7 +36,7 @@ fn build(dir: &Path, name: &str, flags: &[&str]) -> Option<std::path::PathBuf> {
         .status()
         .ok()?
         .success();
-    ok.then_some(out)
+    (ok && out.is_file()).then_some(out)
 }
 
 async fn decompile_all(path: &Path) -> Option<String> {

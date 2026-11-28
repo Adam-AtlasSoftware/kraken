@@ -74,6 +74,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
 
       - name: Cache Ghidra and Temurin
         id: toolcache
@@ -180,6 +181,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
       - uses: actions/download-artifact@v4
         with:
           name: assets

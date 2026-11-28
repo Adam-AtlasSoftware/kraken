@@ -23,7 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
-          components: rustfmt
+          components: rustfmt, clippy
       - run: cargo fmt --all --check
 
   clippy:
@@ -33,7 +33,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
-          components: clippy
+          components: rustfmt, clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
@@ -43,6 +43,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
       # Downloads every crate source (incl. other platforms') so the notices staleness test runs.
       - run: cargo fetch --locked
       # The rewrite tests run the original function under emulation, which compiles its CPU from
@@ -93,6 +94,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
       - name: Cache the pinned Ghidra sources and the compiled Sleigh files
         uses: actions/cache@v4
         with:
@@ -139,6 +141,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
 
       - name: Preflight, sandbox support of this runner
         run: |
@@ -231,6 +234,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
 
       - name: Cache the pinned Ghidra sources and the compiled Sleigh tree
         uses: actions/cache@v4
@@ -292,6 +296,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -342,6 +347,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+          components: rustfmt, clippy
 
       # The native engine builds Ghidra's decompiler with MSVC from the pinned sources; the Sleigh
       # compiler is built with MSVC too (`cargo xtask native-sla` finds cl.exe).
