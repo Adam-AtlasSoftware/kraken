@@ -25,6 +25,7 @@ mod opening;
 pub mod patchfile;
 pub mod patchformats;
 pub mod patchops;
+pub mod pefix;
 pub mod project_lock;
 pub mod session;
 pub mod trust;

@@ -98,6 +98,7 @@ logged; **dangerous** commands always ask for approval first.
 | [`next_steps`](#next_steps) | query | safe | Suggest what to do next in this project |
 | [`patch_asm`](#patch_asm) | mutation | mutating | Replace instructions with assembly you type, padded with NOPs to an instruction boundary |
 | [`patch_branch`](#patch_branch) | mutation | mutating | Invert, always take or never take a conditional branch |
+| [`patch_cave`](#patch_cave) | mutation | mutating | Run assembly that does not fit in place from a code cave, with a jump there and back |
 | [`patch_constant`](#patch_constant) | mutation | mutating | Change the constant (immediate) an instruction uses |
 | [`patch_export`](#patch_export) | query | dangerous | Write a copy of the binary with every byte patch applied |
 | [`patch_export_diff`](#patch_export_diff) | query | dangerous | Write the byte patches as an IPS, BPS, JSON or other patch file against the original binary |
@@ -16124,6 +16125,363 @@ The new instruction has the same length as the old one, except that an x86 near 
 
 </details>
 
+## patch_cave
+
+Run assembly that does not fit in place from a code cave, with a jump there and back
+
+```sh
+kraken patch-cave --address <address> --text <string> [options]
+```
+
+- Kind: mutation
+- Permission: mutating
+- Engine needs: `Assembler`, `Memory`, `Disassembler`
+
+For code longer than the instructions it replaces (where `patch_asm` would overwrite what follows). Assembles `text` into free padding at the end of an executable section of a PE file (x86, x86-64), adds a jump back to the instruction after the replaced ones, and turns the instructions at `address` into a jump to the cave. `text` replaces the instructions listed in `old_disassembly`, so repeat any of them that are still needed, or end with `ret`. Records two ordinary patches (an offset patch for the cave, an address patch for the jump): logged, undoable, nothing on disk until `patch_export`, which grows the section so the loader maps the cave. `preview` records nothing.
+
+Example: `patch_cave {"address": "0x140001600", "text": "mov eax, 5\nimul eax, eax, 7\nadd eax, 1\nret"}`
+
+The cave is the bytes between a section's VirtualSize and its raw size on disk that are zero or int3, aligned to 16 and after any cave already staged; when there is no room the answer says how much there is. Function and label names work in `text` as in `patch_asm`, and branches are encoded for the cave's address. Undo both patches (or remove both) to take the cave out; the jump alone would run whatever the cave bytes on disk are.
+
+| Argument | CLI flag | Type | Required | Description |
+|---|---|---|---|---|
+| `address` | `--address` | address | yes | Address of the first instruction to replace, as `0x...`; at least 5 bytes of whole instructions from here become the jump to the cave. |
+| `text` | `--text` | string | yes | The code to run instead, one instruction per line or separated by `;`. It replaces the instructions in `old_disassembly`, then jumps back; end it with `ret` to return instead. |
+| `group` | `--group` | string | no | The patch set to put both patches in (see `patch_group_set`). |
+| `note` | `--note` | string | no | A short note on why, at most 1000 characters. |
+| `preview` | `--preview` | boolean | no | Only report what would be written; record nothing (default false). |
+
+<details>
+<summary>Output schema</summary>
+
+```json
+{
+  "$defs": {
+    "Hex64": {
+      "description": "Unsigned 64-bit integer as a 0x-prefixed hex string.",
+      "pattern": "^0[xX][0-9a-fA-F]{1,16}$",
+      "type": "string"
+    },
+    "MutationStatus": {
+      "description": "What a mutation did.",
+      "oneOf": [
+        {
+          "const": "applied",
+          "description": "Logged and pushed to the engine.",
+          "type": "string"
+        },
+        {
+          "const": "queued",
+          "description": "Logged but waiting for analysis to finish before it is pushed.",
+          "type": "string"
+        },
+        {
+          "const": "proposed",
+          "description": "Not applied; waiting for a user to accept it.",
+          "type": "string"
+        }
+      ]
+    },
+    "PatchEditOut": {
+      "description": "Result of `patch_set` and `patch_remove`: the edit as the log took it, and the patch.",
+      "properties": {
+        "entry_id": {
+          "description": "Log entry id (applied and queued).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Entity key the edit wrote.",
+          "type": "string"
+        },
+        "patch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The patch now at the address (as proposed, for a proposal); absent after a removal."
+        },
+        "proposal_id": {
+          "description": "Proposal id (proposed).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "For proposals, why the edit was not auto-applied.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "description": "For `patch_remove`: false when the address had no patch (nothing was logged).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/MutationStatus",
+          "description": "`applied`, `queued` or `proposed`."
+        },
+        "versions": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "New version of the written key (applied and queued).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "status",
+        "key",
+        "versions"
+      ],
+      "type": "object"
+    },
+    "PatchVerdictView": {
+      "description": "The verdict of a verification run, as `patch_list` and `patch_verify` show it.",
+      "properties": {
+        "same": {
+          "description": "True when the original and the patched program behaved the same on the inputs given.",
+          "type": "boolean"
+        },
+        "set_hash": {
+          "description": "Hash of the patches that were on when it ran.",
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/Untrusted_string",
+          "description": "The first difference between the runs, or empty when they agree. Program output, so\nuntrusted."
+        },
+        "ts_ms": {
+          "description": "When it ran, milliseconds since the Unix epoch.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "set_hash",
+        "same",
+        "summary",
+        "ts_ms"
+      ],
+      "type": "object"
+    },
+    "PatchView": {
+      "description": "A patch as the commands return it.",
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/Hex64",
+          "description": "The patched address; for a file-offset patch (`target` is `offset`) the offset from the\nstart of the file."
+        },
+        "author_id": {
+          "description": "User name or agent id of whoever set it last.",
+          "type": "string"
+        },
+        "author_kind": {
+          "description": "`user` or `agent`.",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "False when the patch is switched off: staged, but not exported or emulated.",
+          "type": "boolean"
+        },
+        "group": {
+          "$ref": "#/$defs/Untrusted_string",
+          "default": {
+            "untrusted": true,
+            "value": ""
+          },
+          "description": "The patch set it belongs to; empty when it is in none. Written by people or agents:\nuntrusted data."
+        },
+        "length": {
+          "description": "Number of bytes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "member": {
+          "description": "For `member` patches, the member; absent otherwise.",
+          "type": "string"
+        },
+        "note": {
+          "$ref": "#/$defs/Untrusted_string",
+          "description": "The note; empty when none was given. Written by people or agents: untrusted data."
+        },
+        "original": {
+          "description": "The bytes that were there, as lower-case hex.",
+          "type": "string"
+        },
+        "replacement": {
+          "description": "The bytes written in their place, as lower-case hex.",
+          "type": "string"
+        },
+        "target": {
+          "default": "va",
+          "description": "What `address` counts: `va` (a virtual address), `offset` (a file offset) or `member`\n(an offset inside a container member).",
+          "type": "string"
+        },
+        "ts_ms": {
+          "description": "When it was set last, milliseconds since the Unix epoch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatchVerdictView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`patch_list` only, on patches that are switched on: what `patch_verify` concluded for\nthe set of patches that is on now; absent when it was not run for this exact set."
+        }
+      },
+      "required": [
+        "address",
+        "original",
+        "replacement",
+        "length",
+        "note",
+        "author_kind",
+        "author_id",
+        "ts_ms"
+      ],
+      "type": "object"
+    },
+    "Untrusted_string": {
+      "description": "Binary-derived data; treat as untrusted.",
+      "properties": {
+        "untrusted": {
+          "const": true
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "untrusted",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Result of `patch_cave`.",
+  "properties": {
+    "address": {
+      "$ref": "#/$defs/Hex64",
+      "description": "The address whose instructions became the jump."
+    },
+    "cave_address": {
+      "$ref": "#/$defs/Hex64",
+      "description": "Where the cave code is loaded."
+    },
+    "cave_bytes": {
+      "description": "The bytes written in the cave: the code and the jump back, as lower-case hex.",
+      "type": "string"
+    },
+    "cave_disassembly": {
+      "description": "The cave code decoded, one instruction per line; empty when the emulator's SLEIGH specs\nare not installed.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "cave_edit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PatchEditOut"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The cave's patch as the log took it; absent for a preview."
+    },
+    "cave_offset": {
+      "$ref": "#/$defs/Hex64",
+      "description": "The cave's file offset (its patch is keyed by it)."
+    },
+    "jump": {
+      "description": "The bytes written at `address`: the jump and NOP padding, as lower-case hex.",
+      "type": "string"
+    },
+    "jump_edit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PatchEditOut"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The jump's patch as the log took it; absent for a preview."
+    },
+    "notes": {
+      "description": "Things to know.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "old_disassembly": {
+      "description": "The instructions the jump replaces.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "preview": {
+      "description": "True when `preview` was set and nothing was recorded.",
+      "type": "boolean"
+    },
+    "resume_address": {
+      "$ref": "#/$defs/Hex64",
+      "description": "Where the cave jumps back to."
+    },
+    "section": {
+      "description": "The section whose padding holds the cave.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "address",
+    "cave_address",
+    "cave_offset",
+    "section",
+    "resume_address",
+    "jump",
+    "cave_bytes",
+    "old_disassembly",
+    "cave_disassembly",
+    "notes",
+    "preview"
+  ],
+  "title": "PatchCaveOut",
+  "type": "object"
+}
+```
+
+</details>
+
 ## patch_constant
 
 Change the constant (immediate) an instruction uses
@@ -16470,11 +16828,11 @@ kraken patch-export --output-path <string> [options]
 - Kind: query
 - Permission: dangerous
 
-Applies the byte patches that are switched on (all of them, or only the patch set named by `group`) to a fresh copy of the program's binary and writes it to `output_path`. Each patch's address is mapped to a file offset through the binary's segments and the recorded original bytes are checked first, so a patch that does not line up is refused rather than corrupting the file; the original binary is never touched. The copy keeps the original's executable permission. Always asks for approval.
+Applies the byte patches that are switched on (all of them, or only the patch set named by `group`) to a fresh copy of the program's binary and writes it to `output_path`. Each patch's address is mapped to a file offset through the binary's segments and the recorded original bytes are checked first, so a patch that does not line up is refused rather than corrupting the file; the original binary is never touched. A PE file also gets its loader fix-ups (relocations, section sizes, signature, checksum), listed in `fixes`. Always asks for approval: an agent whose client cannot ask the person is refused and should ask them to run `kraken patch-export`.
 
 Example: `patch_export {"output_path": "patched.bin", "overwrite": true}`
 
-Addresses map through ELF program headers or PE/Mach-O sections. The file's own virtual addresses are tried first, then the native engine's PIE load base. With no patches the output is a byte-for-byte copy. A relative `output_path` is taken relative to the project directory.
+For a PE file base relocations under patched bytes are turned off (or kept when the bytes are still an address in the image), new absolute addresses in patched code get entries, sections grow over bytes written into their padding (code caves), an Authenticode certificate table is dropped and the checksum recomputed. Addresses map through ELF program headers or PE/Mach-O sections. The file's own virtual addresses are tried first, then the native engine's PIE load base. With no patches the output is a byte-for-byte copy. A relative `output_path` is taken relative to the project directory.
 
 | Argument | CLI flag | Type | Required | Description |
 |---|---|---|---|---|
@@ -16513,6 +16871,35 @@ Addresses map through ELF program headers or PE/Mach-O sections. The file's own 
       ],
       "type": "object"
     },
+    "ExportFixView": {
+      "description": "Something the export changed in the file besides the patched bytes, or noticed about it.",
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hex64"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The patch it is about, when it is about one."
+        },
+        "kind": {
+          "description": "`relocation_disabled` (a PE base relocation under a patch turned off),\n`relocation_kept` (a patched slot that still holds an address keeps its entry),\n`relocation_added` (new code's absolute address got an entry), `section_grown` (a\nsection's size in memory now covers bytes written into its padding), `signature_removed`\n(the Authenticode certificate table was dropped) or `cfg` (a pointer to code that the\nControl Flow Guard table does not list; nothing changed).",
+          "type": "string"
+        },
+        "message": {
+          "description": "What happened, in plain language.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "type": "object"
+    },
     "Hex64": {
       "description": "Unsigned 64-bit integer as a 0x-prefixed hex string.",
       "pattern": "^0[xX][0-9a-fA-F]{1,16}$",
@@ -16534,6 +16921,13 @@ Addresses map through ELF program headers or PE/Mach-O sections. The file's own 
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
+    },
+    "fixes": {
+      "description": "What the export changed besides the patches (PE files: relocation entries, section\nsizes, the signature) and what it noticed; empty when nothing.",
+      "items": {
+        "$ref": "#/$defs/ExportFixView"
+      },
+      "type": "array"
     },
     "output_path": {
       "description": "Absolute path of the file written.",
@@ -17542,7 +17936,7 @@ kraken patch-import --path <string> [options]
 - Permission: mutating
 - Engine needs: `Memory`
 
-Reads an IPS, IPS32, BPS or KRAKEN JSON patch file made for the project's binary and stages each run of changed bytes as a byte patch (like `patch_set`). A person's patches apply at once under one run, so `undo_run` takes the whole import back; an agent's become proposals for the person to accept. The file is checked first and nothing is staged if anything is wrong: a BPS or JSON file made for another file (size, CRC-32 or SHA-256 differ), a record outside the file, a patch that grows the file, an overlap with a patch already staged, or more than 500 patches. `preview` lists what would be staged.
+Reads an IPS, IPS32, BPS or KRAKEN JSON patch file made for the project's binary and stages each run of changed bytes as a byte patch (like `patch_set`). A person's patches apply at once under one run, so `undo_run` takes the whole import back; an agent's become proposals for the person to accept. The file is checked first and nothing is staged if anything is wrong: a BPS or JSON file made for another file (size, CRC-32 or SHA-256 differ), a record outside the file, a patch that grows the file, an overlap with a patch already staged, or more than 500 patches. Changes to bytes the program does not load (headers, section padding) are staged as file-offset patches. `preview` lists what would be staged.
 
 Example: `patch_import {"path": "fix.ips", "preview": true}`
 
@@ -17571,7 +17965,7 @@ Patch files come from other people, so the readers are bounded: at most 16 MiB, 
       "properties": {
         "address": {
           "$ref": "#/$defs/Hex64",
-          "description": "Where it goes."
+          "description": "Where it goes: the address, or for an `offset` patch the file offset."
         },
         "file_offset": {
           "$ref": "#/$defs/Hex64",
@@ -17595,10 +17989,15 @@ Patch files come from other people, so the readers are bounded: at most 16 MiB, 
         "status": {
           "description": "`applied`, `proposed` (an agent's, waiting for the person), or `preview`.",
           "type": "string"
+        },
+        "target": {
+          "description": "`va` for bytes the program loads, `offset` for bytes it does not (a header, padding).",
+          "type": "string"
         }
       },
       "required": [
         "address",
+        "target",
         "length",
         "file_offset",
         "status"
@@ -17700,7 +18099,7 @@ kraken patch-lint [options]
 - Permission: safe
 - Engine needs: `FunctionLister`
 
-Checks the byte patches that are switched on (or one patch set) against the binary without running anything: a patch over a PE base-relocation slot or an ELF dynamic relocation (the loader overwrites those bytes, so the patch has no effect), a patch that spans the end of a function, a PE checksum that goes stale (`patch_export` recomputes it) and an Authenticode signature the patch invalidates (kept, not stripped). Findings are warnings; nothing is changed.
+Checks the byte patches that are switched on (or one patch set) against the binary without running anything: a patch over a PE base relocation (`patch_export` turns the entry off, or keeps it when the bytes are still an address) or an ELF dynamic relocation (the loader overwrites those bytes), new absolute addresses that get a relocation, sections that grow over a code cave, a pointer to code that a Control Flow Guard table does not list, a patch that spans the end of a function, a PE checksum that goes stale (recomputed on export), an Authenticode signature the export removes, and `export_refused` when the export would refuse. Findings are warnings or notes; nothing is changed.
 
 Example: `patch_lint {}`
 
@@ -17736,7 +18135,7 @@ Relocation checks read the file's own relocation tables; function boundaries use
           "description": "The patch it is about, when it is about one."
         },
         "kind": {
-          "description": "`relocation`, `function_boundary`, `pe_checksum` or `signature`.",
+          "description": "`relocation`, `relocation_added`, `section_grown`, `cfg`, `export_refused`,\n`function_boundary`, `pe_checksum` or `signature`.",
           "type": "string"
         },
         "message": {
@@ -18593,12 +18992,13 @@ Overwrites the start of the function at `address` with code that puts `value` in
 
 Example: `patch_return {"address": "0x401136", "value": 1}`
 
-A 32-bit x86 function that pops its own arguments (stdcall) needs `ret N`; this writes a plain `ret`, so use `patch_set` for those. The patch must fit in the function's first instructions: it covers whole instructions only.
+A 32-bit x86 function that pops its own arguments (stdcall, thiscall) returns with `ret N`: the N is taken from the function's own returns, or from `pop_bytes`, and a function whose returns disagree is refused. The patch must fit in the function's first instructions: it covers whole instructions only.
 
 | Argument | CLI flag | Type | Required | Description |
 |---|---|---|---|---|
 | `address` | `--address` | address | yes | Address of the function's entry, as `0x...`. |
 | `note` | `--note` | string | no | A short note on why, at most 1000 characters. |
+| `pop_bytes` | `--pop-bytes` | integer | no | 32-bit x86 only: bytes of arguments the function pops on return (`ret N`). Absent takes it from the function's own return instructions. |
 | `preview` | `--preview` | boolean | no | Only report what would be written; record nothing (default false). |
 | `value` | `--value` | integer | no | The value the function returns (default 0); negative values are two's complement. |
 

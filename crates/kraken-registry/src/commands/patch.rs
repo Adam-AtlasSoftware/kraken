@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandKind, CommandSpec, Permission};
 use crate::context::CallContext;
-use crate::patchfile::apply_project_patches;
+use crate::patchfile::export_project_patches;
 use crate::session::{Session, blocking};
 use crate::views::MutationOutput;
 
@@ -734,6 +734,33 @@ pub struct AppliedPatchView {
     pub length: u32,
 }
 
+/// Something the export changed in the file besides the patched bytes, or noticed about it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportFixView {
+    /// `relocation_disabled` (a PE base relocation under a patch turned off),
+    /// `relocation_kept` (a patched slot that still holds an address keeps its entry),
+    /// `relocation_added` (new code's absolute address got an entry), `section_grown` (a
+    /// section's size in memory now covers bytes written into its padding), `signature_removed`
+    /// (the Authenticode certificate table was dropped) or `cfg` (a pointer to code that the
+    /// Control Flow Guard table does not list; nothing changed).
+    pub kind: String,
+    /// The patch it is about, when it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<Hex64>,
+    /// What happened, in plain language.
+    pub message: String,
+}
+
+impl From<&crate::patchfile::FixEvent> for ExportFixView {
+    fn from(f: &crate::patchfile::FixEvent) -> Self {
+        ExportFixView {
+            kind: f.kind.to_string(),
+            address: f.address.map(Hex64),
+            message: f.message.clone(),
+        }
+    }
+}
+
 /// Result of `patch_export`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PatchExportOut {
@@ -741,6 +768,10 @@ pub struct PatchExportOut {
     pub output_path: String,
     /// Each patch and where it landed, ordered by address.
     pub applied: Vec<AppliedPatchView>,
+    /// What the export changed besides the patches (PE files: relocation entries, section
+    /// sizes, the signature) and what it noticed; empty when nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<ExportFixView>,
     /// Size of the written file in bytes.
     pub bytes_written: u64,
     /// SHA-256 of the written file, lower-case hex.
@@ -768,12 +799,18 @@ impl Command for PatchExport {
              `output_path`. Each patch's address is mapped to a file offset through the binary's \
              segments and the recorded original bytes are checked first, so a patch that does not \
              line up is refused rather than corrupting the file; the original binary is never \
-             touched. The copy keeps the original's executable permission. Always asks for \
-             approval.\n\
+             touched. A PE file also gets its loader fix-ups (relocations, section sizes, \
+             signature, checksum), listed in `fixes`. Always asks for approval: an agent whose \
+             client cannot ask the person is refused and should ask them to run \
+             `kraken patch-export`.\n\
              Example: patch_export {\"output_path\": \"patched.bin\", \"overwrite\": true}",
         )
         .details(
-            "Addresses map through ELF program headers or PE/Mach-O sections. The file's own \
+            "For a PE file base relocations under patched bytes are turned off (or kept when \
+             the bytes are still an address in the image), new absolute addresses in patched \
+             code get entries, sections grow over bytes written into their padding (code \
+             caves), an Authenticode certificate table is dropped and the checksum recomputed. \
+             Addresses map through ELF program headers or PE/Mach-O sections. The file's own \
              virtual addresses are tried first, then the native engine's PIE load base. With no \
              patches the output is a byte-for-byte copy. A relative `output_path` is taken \
              relative to the project directory.",
@@ -833,8 +870,9 @@ fn export(
             ),
         ));
     }
-    let (patched, applied) = apply_project_patches(binary, patches, engine_base)?;
-    fs::write(out, &patched).map_err(|e| {
+    let exported = export_project_patches(binary, patches, engine_base, true)?;
+    let (patched, applied) = (&exported.bytes, &exported.applied);
+    fs::write(out, patched).map_err(|e| {
         ProtoError::new(
             ErrorCode::Internal,
             format!("cannot write {}: {e}", out.display()),
@@ -851,8 +889,9 @@ fn export(
                 length: a.len as u32,
             })
             .collect(),
+        fixes: exported.fixes.iter().map(ExportFixView::from).collect(),
         bytes_written: patched.len() as u64,
-        sha256: sha256_hex(&patched),
+        sha256: sha256_hex(patched),
     })
 }
 

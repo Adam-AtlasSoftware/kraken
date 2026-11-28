@@ -1,0 +1,5 @@
+clang-cl: clang version 23.1.4
+lld-link: LLD 23.1.4
+xwin: xwin 0.10.0 (manifest 17)
+msvc-crt: 14.44.17.14
+windows-sdk: 10.0.26100

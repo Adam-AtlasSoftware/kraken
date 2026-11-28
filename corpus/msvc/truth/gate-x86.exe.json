@@ -1,0 +1,131 @@
+{
+  "binary": "gate-x86.exe",
+  "ground_truth_from": "gate-x86.exe",
+  "sha256": "0ad666a51499ed30c65bc7431c9b63c8d6964fd22dc10d1ac29fff3ac46b35ff",
+  "source_file": "msvc/src/gate.cpp msvc/src/gate_checks.cpp",
+  "opt": "O2",
+  "arch": "x86",
+  "image_base": "0x400000",
+  "functions": [
+    {
+      "name": "main",
+      "entry": "0x401000",
+      "size": 794
+    },
+    {
+      "name": "printf",
+      "entry": "0x401320",
+      "size": 97
+    },
+    {
+      "name": "may_throw",
+      "entry": "0x401390",
+      "size": 68
+    },
+    {
+      "name": "seh_probe",
+      "entry": "0x4013e0",
+      "size": 109
+    },
+    {
+      "name": "copy_len",
+      "entry": "0x401450",
+      "size": 108
+    },
+    {
+      "name": "__local_stdio_printf_options",
+      "entry": "0x4014c0",
+      "size": 6
+    },
+    {
+      "name": "shapes::Square::area",
+      "entry": "0x4014d0",
+      "size": 7
+    },
+    {
+      "name": "shapes::Square::name",
+      "entry": "0x4014e0",
+      "size": 6
+    },
+    {
+      "name": "shapes::Square::~Square",
+      "entry": "0x4014f0",
+      "size": 27
+    },
+    {
+      "name": "shapes::Rect::area",
+      "entry": "0x401510",
+      "size": 8
+    },
+    {
+      "name": "shapes::Rect::name",
+      "entry": "0x401520",
+      "size": 6
+    },
+    {
+      "name": "shapes::Rect::~Rect",
+      "entry": "0x401530",
+      "size": 27
+    },
+    {
+      "name": "?filt$0@0@seh_probe@@",
+      "entry": "0x401550",
+      "size": 44
+    },
+    {
+      "name": "poke",
+      "entry": "0x401580",
+      "size": 7
+    },
+    {
+      "name": "check_license",
+      "entry": "0x4015a0",
+      "size": 66
+    },
+    {
+      "name": "item_limit",
+      "entry": "0x4015f0",
+      "size": 6
+    },
+    {
+      "name": "level",
+      "entry": "0x401600",
+      "size": 6
+    },
+    {
+      "name": "bonus",
+      "entry": "0x401610",
+      "size": 6
+    },
+    {
+      "name": "days_left",
+      "entry": "0x401620",
+      "size": 6
+    },
+    {
+      "name": "report_expiry",
+      "entry": "0x401630",
+      "size": 37
+    },
+    {
+      "name": "show_nag",
+      "entry": "0x401660",
+      "size": 14
+    },
+    {
+      "name": "startup",
+      "entry": "0x401670",
+      "size": 19
+    },
+    {
+      "name": "mode_text",
+      "entry": "0x401690",
+      "size": 6
+    },
+    {
+      "name": "build_text",
+      "entry": "0x4016a0",
+      "size": 6
+    }
+  ]
+}

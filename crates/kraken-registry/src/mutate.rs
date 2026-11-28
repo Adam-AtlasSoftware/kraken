@@ -301,7 +301,12 @@ async fn submit_inner(
             proposal_id: Some(id.0),
             key,
             versions: BTreeMap::new(),
-            reason: Some(reason),
+            reason: Some(format!(
+                "{reason}. Nothing changed yet: the person accepts it with `kraken \
+                 proposal-accept --id {0}` or rejects it with `kraken proposal-reject --id {0}` \
+                 (or in the Proposals tab)",
+                id.0
+            )),
         }),
         Appended::Entry { id, version } => {
             if is_agent && let Some(k) = &quota_key {

@@ -77,7 +77,7 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
-fn line(row: &DisasmRow) -> String {
+pub(super) fn line(row: &DisasmRow) -> String {
     let ops: String = row.operands.iter().map(|t| t.text.as_str()).collect();
     format!("{:#x}  {} {}", row.address.0, row.mnemonic, ops)
         .trim_end()
@@ -150,7 +150,7 @@ pub(crate) fn new_machine(isa: Isa) -> Option<kraken_emu::Machine> {
 
 /// Decodes `bytes` placed at `address` with the emulator's SLEIGH disassembler. `None` when the
 /// specs for the architecture are not installed.
-fn decode_new(isa: Isa, address: u64, bytes: &[u8]) -> Option<Vec<String>> {
+pub(super) fn decode_new(isa: Isa, address: u64, bytes: &[u8]) -> Option<Vec<String>> {
     use kraken_emu::Perm;
     let mut m = new_machine(isa)?;
     let page = address & !0xfff;
@@ -441,6 +441,10 @@ pub struct PatchReturnArgs {
     /// The value the function returns (default 0); negative values are two's complement.
     #[serde(default)]
     pub value: Option<i64>,
+    /// 32-bit x86 only: bytes of arguments the function pops on return (`ret N`). Absent takes
+    /// it from the function's own return instructions.
+    #[serde(default)]
+    pub pop_bytes: Option<u16>,
     /// A short note on why, at most 1000 characters.
     #[serde(default)]
     pub note: Option<String>,
@@ -473,8 +477,9 @@ impl Command for PatchReturn {
              Example: patch_return {\"address\": \"0x401136\", \"value\": 1}",
         )
         .details(
-            "A 32-bit x86 function that pops its own arguments (stdcall) needs `ret N`; this \
-             writes a plain `ret`, so use `patch_set` for those. The patch must fit in the \
+            "A 32-bit x86 function that pops its own arguments (stdcall, thiscall) returns with \
+             `ret N`: the N is taken from the function's own returns, or from `pop_bytes`, and \
+             a function whose returns disagree is refused. The patch must fit in the \
              function's first instructions: it covers whole instructions only.",
         )
         .needs(&[Cap::Memory, Cap::Disassembler])
@@ -489,7 +494,29 @@ impl Command for PatchReturn {
         let project = s.project()?;
         let rows = instructions(&project, ctx, args.address, 16).await?;
         let isa = isa_for(&project, &rows)?;
-        let code = patchops::return_value(isa, args.value.unwrap_or(0)).map_err(from_intent)?;
+        let mut code = patchops::return_value(isa, args.value.unwrap_or(0)).map_err(from_intent)?;
+        let mut notes = Vec::new();
+        // A 32-bit x86 callee that pops its arguments (stdcall, thiscall, fastcall) returns with
+        // `ret N`; a plain `ret` would leave them on the caller's stack.
+        let pops = match (isa, args.pop_bytes) {
+            (Isa::X86, Some(n)) => Some(n),
+            (Isa::X86, None) => callee_pops(&project, ctx, args.address).await?,
+            (_, Some(_)) => {
+                return Err(invalid(
+                    "pop_bytes is for 32-bit x86 functions that pop their own arguments",
+                ));
+            }
+            _ => None,
+        };
+        if let Some(n) = pops.filter(|n| *n > 0) {
+            code.pop();
+            code.push(0xc2);
+            code.extend_from_slice(&n.to_le_bytes());
+            notes.push(format!(
+                "returns with ret {n}: the function pops {n} bytes of arguments, as its own \
+                 returns do"
+            ));
+        }
         let lens: Vec<usize> = rows.iter().map(|r| r.bytes.len() / 2).collect();
         let covered = patchops::cover(&lens, code.len()).ok_or_else(|| {
             invalid("the function's first instructions are too short to hold the return code")
@@ -504,14 +531,10 @@ impl Command for PatchReturn {
             .map_or(rows.len(), |i| i + 1);
         let rows: Vec<DisasmRow> = rows.into_iter().take(used).collect();
         let mut replacement = code;
-        let mut notes = Vec::new();
         if covered > replacement.len() {
             let pad = covered - replacement.len();
             replacement.extend(patchops::nop(isa, pad).map_err(from_intent)?);
             notes.push(format!("padded with {pad} byte(s) of NOP"));
-        }
-        if isa == Isa::X86 {
-            notes.push("plain ret: a stdcall function needs ret N (use patch_set)".into());
         }
         let plan = Planned {
             intent: "return",
@@ -523,6 +546,55 @@ impl Command for PatchReturn {
             isa: Some(isa),
         };
         finish(s, ctx, plan, args.note, args.preview, None).await
+    }
+}
+
+/// The `N` of the `ret N` instructions of the function at `address` (32-bit x86), `None` when it
+/// returns with a plain `ret` or its returns cannot be read; refused when they disagree.
+async fn callee_pops(
+    project: &Project,
+    ctx: &CallContext,
+    address: Hex64,
+) -> Result<Option<u16>, ProtoError> {
+    let engine = project.engine();
+    let Some(dis) = engine.disassembler() else {
+        return Ok(None);
+    };
+    let Ok(page) = dis
+        .disassemble(
+            &DisasmRequest {
+                start: address,
+                scope: DisasmScope::Function,
+            },
+            &PageRequest {
+                cursor: None,
+                limit: Some(4096),
+            },
+            &ctx.cancel,
+        )
+        .await
+    else {
+        return Ok(None);
+    };
+    let mut seen: Vec<u16> = Vec::new();
+    for r in &page.items {
+        let b = unhex(&r.bytes);
+        let n = match b.as_slice() {
+            [0xc3] => 0,
+            [0xc2, lo, hi] => u16::from_le_bytes([*lo, *hi]),
+            _ => continue,
+        };
+        if !seen.contains(&n) {
+            seen.push(n);
+        }
+    }
+    match seen.as_slice() {
+        [] => Ok(None),
+        [n] => Ok(Some(*n)),
+        _ => Err(invalid(format!(
+            "the function at {} returns with different argument sizes ({seen:?}); give pop_bytes",
+            address.to_hex()
+        ))),
     }
 }
 

@@ -98,7 +98,9 @@ Right-click an instruction in the **Listing** and open **Patch** (in the **Decom
   (x86 `jcc` short and near, ARM and Thumb `b<cond>`, `cbz`, `cbnz`, AArch64 `b.cond`, `cbz`,
   `cbnz`, `tbz`, `tbnz`, RISC-V branches); on anything else they say it is not a conditional
   branch;
-- **Make function return...** makes a function return a number right away;
+- **Make function return...** makes a function return a number right away (a 32-bit x86
+  function that pops its own arguments, stdcall or thiscall, gets `ret N` with the N its own
+  returns use; `patch_return`'s `pop_bytes` sets it by hand);
 - **Fill...** fills a range with a repeated byte.
 
 Each opens a small preview first: the bytes there now, the bytes that will be written and the
@@ -180,6 +182,10 @@ analysing. The commands:
   them as a patch, padded with NOPs to the next instruction boundary; the answer lists the
   instructions replaced and the new disassembly, and `preview` records nothing (`patch_asm
   {"address": "0x401136", "text": "xor eax, eax\nret", "preview": true}`).
+- `patch_cave` — for code that does not fit where it goes: the text is assembled into a code cave
+  (free padding at the end of an executable section of a PE file, x86 and x86-64) followed by a
+  jump back, and the instructions at the address become a jump to it. See
+  [Code that does not fit](#code-that-does-not-fit-code-caves).
 - `patch_string` — rewrite the NUL-terminated string at an address in `ascii`, `utf8`, `utf16le`
   or `auto`; the text must fit in the old text's bytes (the rest becomes NULs), a longer one is
   refused with how many bytes to cut (`patch_string {"address": "0x402010", "text": "Hello"}`).
@@ -226,7 +232,8 @@ patch_remove {"offset": "0x10"}
   at once, replacing or removing one is a proposal. `patch_group_assign` addresses patches by the
   number `patch_list` shows, so give offset patches their set in `patch_set` (`group`).
 - Importing a patch file stages its changes at the addresses they map to; changes outside the
-  mapped blocks are not imported yet.
+  mapped blocks (a header, the padding after a section where a code cave goes) are staged as
+  offset patches.
 
 In the window, **Patch > Patch bytes by file offset...** (also in the palette), the Hex view's
 **Patch file offset...** button and the Patches tab's button of the same name open the patch dialog
@@ -272,10 +279,37 @@ that is in no part of the file that holds bytes, or bytes that are not what the 
 export is refused with that patch named, rather than a corrupted file being written. The result lists
 each patch and the offset it landed at.
 
-For a PE file the optional-header **checksum** is recomputed over the patched bytes, so a file whose
-checksum the loader or a driver check looks at stays valid. An Authenticode signature is not touched:
-it stays in the file and no longer verifies, which `patch_lint` says (below). Mach-O code signatures
-are not handled.
+For a PE file (a Windows `.exe` or `.dll`) the export also makes sure Windows runs the patches as
+they are meant, and lists what it did in `fixes`:
+
+- **Base relocations.** When Windows loads an image somewhere other than its preferred base (ASLR,
+  or a DLL whose base is taken), it adds the difference to every slot in the relocation table. A
+  patch whose bytes cover such a slot would be changed by the loader: `mov eax, 5` written over
+  `mov eax, [counter]` on 32-bit x86 would load 5 plus the load offset. The export turns the entry
+  for that slot off (`relocation_disabled`). When the patched slot still holds an address inside
+  the image (a pointer in a table pointed at another string, `push offset other_text`) the entry
+  stays so the address moves with the image (`relocation_kept`). New code that carries an
+  absolute address of the image where there was none (`mov eax, dword ptr [0x404000]` or `push
+  0x41e0f0` on x86, `mov rax, 0x140003000` on x86-64) gets a new entry (`relocation_added`), in a
+  free entry of the same page's block or in a new block in the free room after the table; if the
+  table has no room the export is refused and says so (use RIP-relative code, or put the address
+  where the old code had one).
+- **Section sizes.** Bytes written past the end of a section in memory (into the padding of its
+  data on disk, where code caves go) are only loaded if the section's `VirtualSize` covers them,
+  so the export grows it (`section_grown`), never past the next section.
+- **Signature.** An Authenticode signature cannot survive a patch. The export drops the certificate
+  table (its directory entry is cleared and the table is cut off the end of the file), so the copy
+  is plainly unsigned rather than carrying a broken signature (`signature_removed`). Sign it again
+  if it has to be signed.
+- **Checksum.** The optional-header checksum is recomputed last, over the final bytes, so a file
+  whose checksum the loader or a driver check looks at stays valid.
+- **Control Flow Guard.** Nothing is changed, but a patch that makes a pointer to code the image's
+  CFG table does not list is reported (`cfg`): a guarded indirect call to it (a virtual call, a
+  function pointer) stops the program. Direct calls and jumps, including those to a code cave, are
+  not affected.
+
+The same fix-ups are made for the patched copies the emulator, `wine_run` and `decompile_patched`
+use. Mach-O code signatures are not handled.
 
 ## Sharing patches as files
 
@@ -307,16 +341,19 @@ address-to-file-offset mapping as `patch_export`, with the same check of the rec
 bytes. It is dangerous and asks every time. The format comes from `format`, or from the file's
 extension. IPS cannot hold an offset past 16 MiB; the writer says so and asks for IPS32, BPS or
 JSON. An offset that spells `EOF` in IPS is written one byte early so the file is not cut short.
-For a PE file the recomputed checksum goes into the patch file as one more change, so applying
-it gives the same file `patch_export` writes (and a BPS file passes its own target checksum).
+For a PE file the recomputed checksum and the relocation and section-size fix-ups go into the
+patch file as more changes (noted `PE checksum, recomputed` and `PE fix-up (...)`), so applying it
+gives the same file `patch_export` writes (and a BPS file passes its own target checksum). A
+signature's directory entry is cleared, but the table stays at the end of the file, since a patch
+file cannot shorten one.
 
 `patch_import` is for files from other people, so it is strict. It reads at most 16 MiB and
 100,000 records and expands at most 64 MiB of run-length data. Every offset is checked against the
 project's binary with checked arithmetic. A BPS or JSON file whose original does not match the
-binary is refused, as is a patch that would grow the file or change its size, a change in a part
-of the file that is not loaded into memory (except a PE checksum, which is left out because export
-recomputes it), an overlap with a patch already staged, and a file
-with more than 500 separate changes. The file is read whole, laid over the original, and only the
+binary is refused, as is a patch that would grow the file or change its size, an overlap with a
+patch already staged, and a file
+with more than 500 separate changes. A change to bytes the program does not load (a header, section padding) is staged as a
+file-offset patch; a PE checksum is left out because export recomputes it. The file is read whole, laid over the original, and only the
 bytes that really change become patches, so records that overlap or repeat settle to a clean
 set. Nothing is staged unless the whole file is acceptable.
 
@@ -324,6 +361,60 @@ A person's import applies at once as ordinary patches under one run, so `undo_ru
 returned `run_id` takes the whole import back. An agent's import never applies by itself: every
 patch becomes a proposal for you to accept in Proposals, even though a new patch is otherwise
 additive, because the file came from outside the project.
+
+## Code that does not fit (code caves)
+
+`patch_asm` replaces instructions in place: longer code overwrites the instructions after it. When
+the new code needs more room, `patch_cave` puts it in a code cave:
+
+```
+patch_cave {"address": "0x140001600", "text": "mov eax, 5\nimul eax, eax, 7\nadd eax, 1\nret"}
+```
+
+- The cave is free padding at the end of an executable section of a PE file (x86, x86-64): the
+  bytes between the section's size in memory and its size on disk, zero or `int3` on disk, aligned
+  to 16 and after any cave already staged. A typical MSVC or MinGW program has a few hundred bytes
+  there; when the code does not fit, the answer says how much room there is.
+- The text is assembled for the cave's address (function names and labels work as in `patch_asm`)
+  and followed by a `jmp` back to the first instruction after the ones replaced. End it with `ret`
+  to return from the function instead.
+- The instructions at the address (as many whole ones as a 5-byte `jmp` needs, listed in
+  `old_disassembly`) become a jump to the cave, padded with NOPs. The cave runs instead of all of
+  them, so repeat any of them that are still needed.
+- Two ordinary patches record it: an offset patch for the cave (the padding is not loaded, so it
+  has no address in the analysis) and an address patch for the jump. Undo or remove both to take
+  the cave out.
+- The export grows the section so Windows loads the cave, and adds a relocation for any absolute
+  address in the cave code. A jump into a cave is direct, so Control Flow Guard does not mind it.
+
+`preview` shows the jump, the cave bytes and their disassembly without recording anything.
+
+## Windows programs and agents
+
+The whole flow works without the window, which is how an agent (Claude Code through `kraken mcp`,
+or any MCP client) patches a program:
+
+1. `project_create` (or `kraken project-create --binary app.exe --project-dir app.kraken`), `analyze` and `job_await`.
+   With the program's PDB beside it (matching GUID and age) functions have their names;
+   `debuginfo_attach` points at one elsewhere.
+2. `list_functions`, `search`, `strings`, `disassemble` and `decompile` to find the code;
+   `decompile` shows the constant a check compares against, `disassemble` the instruction to
+   change.
+3. The patch commands above. An agent's **new** patches apply at once. Replacing or removing an
+   existing patch, switching a set on or off, or importing a patch file makes a **proposal**: the
+   answer says `"status": "proposed"` with a `proposal_id`, and nothing changes until the person
+   accepts it. The person reviews them with `kraken proposals-list` and decides with `kraken
+   proposal-accept --id 3` or `kraken proposal-reject --id 3` (or in the window's Proposals tab).
+   Agents cannot accept proposals.
+4. `patch_lint`, and `patch_verify` (or `wine_run` with `patched`) to see the effect.
+5. `patch_export` is dangerous and always asks. An MCP client that can show a form (MCP
+   elicitation) asks the person there. One that cannot gets a refusal that says nothing ran and
+   gives the exact command for the person to run, for example `kraken patch-export --output-path
+   app-patched.exe`, which asks them to confirm in the terminal.
+
+Every refusal says what to do next: a patch that overlaps another names it and says to remove it
+first, code that does not fit points to `patch_cave`, a stdcall function whose returns disagree
+asks for `pop_bytes`.
 
 ## Running a patched copy in the emulator
 
@@ -344,14 +435,20 @@ you export a binary from it.
 `patch_lint` (the **Check patches** button in the Patches tab, or Emulate > Check patches) looks at
 what the patches that are on sit on, without running anything. Findings are warnings, never errors:
 
-- a patch over a **PE base-relocation slot** or an **ELF dynamic relocation** — the loader overwrites
-  those bytes at start-up, so the patch does not take effect there;
+- a patch over a **PE base relocation** — a warning that the export turns that entry off (the
+  loader would otherwise change the patched bytes whenever the image is moved), or a note that it
+  keeps it when the new bytes are still an address in the image; new absolute addresses that get
+  an entry (`relocation_added`) and sections that grow over a code cave (`section_grown`) are
+  notes; `export_refused` says what the export would refuse (no room for a new relocation, bytes
+  past a section's room) before you try;
+- a patch over an **ELF dynamic relocation** — the loader overwrites those bytes at start-up, so
+  the patch does not take effect there;
+- a pointer to code that a **Control Flow Guard** image's table does not list (`cfg`);
 - a patch that **spans the end of a function** (or starts in none and ends in one), which usually
   means the address or length is off (functions without a known size are not checked);
 - a PE whose **checksum** field is set: it goes stale with any patch, and `patch_export` recomputes
   it (a note, not a warning);
-- a PE with an **Authenticode signature**: any patch invalidates it. It is left in place, not
-  stripped.
+- a PE with an **Authenticode signature**: any patch invalidates it, and the export removes it.
 
 ```
 patch_lint {}

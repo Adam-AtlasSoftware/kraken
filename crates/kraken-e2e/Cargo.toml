@@ -15,6 +15,7 @@ kraken-engine = { path = "../kraken-engine", version = "0.4.1" }
 kraken-mcp = { path = "../kraken-mcp", version = "0.4.1" }
 kraken-proto.workspace = true
 kraken-registry = { path = "../kraken-registry", version = "0.4.1" }
+object = { version = "0.40", default-features = false, features = ["read_core", "pe", "coff", "std"] }
 rmcp = { version = "=3.5.1", features = ["server", "client", "transport-io", "transport-child-process", "elicitation"] }
 schemars.workspace = true
 serde.workspace = true

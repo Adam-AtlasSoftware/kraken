@@ -903,7 +903,11 @@ fn require_user(ctx: &CallContext, what: &str) -> Result<(), ProtoError> {
     } else {
         Err(ProtoError::new(
             ErrorCode::RejectedHumanPriority,
-            format!("{what} is reserved for users; agents cannot decide on proposals"),
+            format!(
+                "{what} is reserved for users; agents cannot decide on proposals. Ask the person \
+                 to review it (`kraken proposals-list`) and run `kraken proposal-accept --id <id>` \
+                 or `kraken proposal-reject --id <id>`"
+            ),
         ))
     }
 }

@@ -1,0 +1,56 @@
+{
+  "binary": "gatelib-x86.dll",
+  "ground_truth_from": "gatelib-x86.dll",
+  "sha256": "c71ec77f5e9585ed3f46ad470b39919e9f5c13f033511c251d0759566af32a10",
+  "source_file": "msvc/src/gatelib.cpp",
+  "opt": "O2",
+  "arch": "x86",
+  "image_base": "0x400000",
+  "functions": [
+    {
+      "name": "gl_flag",
+      "entry": "0x401000",
+      "size": 8
+    },
+    {
+      "name": "gl_tier",
+      "entry": "0x401010",
+      "size": 15
+    },
+    {
+      "name": "gl_count",
+      "entry": "0x401020",
+      "size": 6
+    },
+    {
+      "name": "gl_check",
+      "entry": "0x401030",
+      "size": 66
+    },
+    {
+      "name": "gl_sum",
+      "entry": "0x401080",
+      "size": 22
+    },
+    {
+      "name": "gl_tick",
+      "entry": "0x4010a0",
+      "size": 41
+    },
+    {
+      "name": "DllMain",
+      "entry": "0x4010d0",
+      "size": 50
+    },
+    {
+      "name": "Counter::next",
+      "entry": "0x401110",
+      "size": 8
+    },
+    {
+      "name": "Counter::~Counter",
+      "entry": "0x401120",
+      "size": 27
+    }
+  ]
+}

@@ -19,6 +19,7 @@ kraken-proto.workspace = true
 kraken-sidecar = { path = "../kraken-sidecar", version = "0.4.1" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 kraken-confine = { path = "../kraken-confine", version = "0.4.1" }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 gimli = { version = "0.34", default-features = false, features = ["write", "std"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 object = { version = "0.40", default-features = false, features = ["read_core", "elf", "pe", "coff", "macho", "archive", "compression", "std"] }

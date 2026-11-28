@@ -13,18 +13,18 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use kraken_engine::Cap;
 use kraken_model::{AuthorKind, Patch, RunId};
-use kraken_proto::{ErrorCode, Hex64, ProtoError, hex_bytes, sanitize};
+use kraken_proto::{ErrorCode, Hex64, PatchKind, ProtoError, hex_bytes, sanitize};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandKind, CommandSpec, Permission};
 use crate::context::CallContext;
-use crate::patchfile::{OffsetMap, apply_project_patches, pe_checksum_field};
+use crate::patchfile::{OffsetMap, export_project_patches, pe_checksum_field};
 use crate::patchformats::{self as formats, Files, Format, FormatError, Record, WriteRecord};
 use crate::session::{Session, blocking};
 use crate::views::MutationStatus;
 
-use super::patch::{MAX_PATCH_BYTES, MAX_PATCH_NOTE, set_patch_vetted};
+use super::patch::{MAX_PATCH_BYTES, MAX_PATCH_NOTE, set_patch_target};
 
 /// Most patches one import stages; a bigger file is refused so the log stays reviewable.
 pub const MAX_IMPORT_PATCHES: usize = 500;
@@ -227,7 +227,8 @@ fn export_diff(
             out.display()
         )));
     }
-    let (patched, applied) = apply_project_patches(binary, patches, engine_base)?;
+    let exported = export_project_patches(binary, patches, engine_base, false)?;
+    let (patched, applied, fixes) = (exported.bytes, exported.applied, exported.fixes);
     let original = fs::read(binary).map_err(|e| {
         ProtoError::new(
             ErrorCode::NotFound,
@@ -252,20 +253,40 @@ fn export_diff(
             }
         })
         .collect();
-    // The export recomputes a PE file's checksum; the patch file carries the new value too, or
-    // applying it gives a file that fails its own target checksum (BPS) or a stale one.
-    if let Some(field) = pe_checksum_field(&original)
-        && original[field.clone()] != patched[field.clone()]
-        && !records.iter().any(|r| {
-            (r.offset as usize) < field.end && r.offset as usize + r.original.len() > field.start
-        })
-    {
+    // The export also changes bytes no patch names: a PE file's checksum, relocation entries it
+    // turns off or adds, section sizes. The patch file carries them too, or applying it gives a
+    // file that fails its own target checksum (BPS), a stale checksum or patches the loader
+    // undoes.
+    let checksum = pe_checksum_field(&original);
+    let mut extra: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    let n = original.len().min(patched.len());
+    while i < n {
+        if original[i] == patched[i] || in_record(&records, i) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && original[i] != patched[i] && !in_record(&records, i) {
+            i += 1;
+        }
+        extra.push((start, i));
+    }
+    for (start, end) in extra {
+        let note = if checksum
+            .as_ref()
+            .is_some_and(|f| start >= f.start && end <= f.end)
+        {
+            "PE checksum, recomputed".to_string()
+        } else {
+            fixup_note(&fixes, start as u64)
+        };
         records.push(WriteRecord {
-            address: engine_base.saturating_add(field.start as u64),
-            offset: field.start as u64,
-            original: original[field.clone()].to_vec(),
-            replacement: patched[field].to_vec(),
-            note: "PE checksum, recomputed".into(),
+            address: engine_base.saturating_add(start as u64),
+            offset: start as u64,
+            original: original[start..end].to_vec(),
+            replacement: patched[start..end].to_vec(),
+            note,
         });
     }
     records.sort_by_key(|r| r.offset);
@@ -298,6 +319,32 @@ fn export_diff(
     })
 }
 
+fn in_record(records: &[WriteRecord], at: usize) -> bool {
+    records
+        .iter()
+        .any(|r| (r.offset as usize..r.offset as usize + r.original.len()).contains(&at))
+}
+
+/// The note of a byte run the export changed on its own: which kind of fix-up it is.
+fn fixup_note(fixes: &[crate::patchfile::FixEvent], _offset: u64) -> String {
+    let kinds: Vec<&str> = fixes
+        .iter()
+        .filter_map(|f| match f.kind {
+            "relocation_disabled" | "relocation_added" => Some("base relocation table"),
+            "section_grown" => Some("section size"),
+            "signature_removed" => Some("certificate table entry"),
+            _ => None,
+        })
+        .collect();
+    let mut kinds = kinds;
+    kinds.dedup();
+    if kinds.is_empty() {
+        "PE fix-up".into()
+    } else {
+        format!("PE fix-up ({})", kinds.join(", "))
+    }
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex_bytes(&Sha256::digest(bytes))
@@ -325,8 +372,10 @@ pub struct PatchImportArgs {
 /// One patch an import stages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ImportedPatch {
-    /// Where it goes.
+    /// Where it goes: the address, or for an `offset` patch the file offset.
     pub address: Hex64,
+    /// `va` for bytes the program loads, `offset` for bytes it does not (a header, padding).
+    pub target: String,
     /// Number of bytes.
     pub length: u32,
     /// The file offset it came from.
@@ -377,8 +426,9 @@ impl Command for PatchImport {
              agent's become proposals for the person to accept. The file is checked first and \
              nothing is staged if anything is wrong: a BPS or JSON file made for another file \
              (size, CRC-32 or SHA-256 differ), a record outside the file, a patch that grows the \
-             file, an overlap with a patch already staged, or more than 500 patches. `preview` \
-             lists what would be staged.\n\
+             file, an overlap with a patch already staged, or more than 500 patches. Changes to \
+             bytes the program does not load (headers, section padding) are staged as file-offset \
+             patches. `preview` lists what would be staged.\n\
              Example: patch_import {\"path\": \"fix.ips\", \"preview\": true}",
         )
         .details(
@@ -427,7 +477,8 @@ impl Command for PatchImport {
         for p in &pieces.patches {
             let end = p.address + p.bytes.len() as u64;
             if let Some(o) = existing.iter().find(|o| {
-                o.address != p.address
+                o.kind == p.kind
+                    && o.address != p.address
                     && o.address < end
                     && o.address.saturating_add(o.replacement.len() as u64) > p.address
             }) {
@@ -452,6 +503,7 @@ impl Command for PatchImport {
                 .iter()
                 .map(|p| ImportedPatch {
                     address: Hex64(p.address),
+                    target: p.kind.as_str().into(),
                     length: p.bytes.len() as u32,
                     file_offset: Hex64(p.offset),
                     status: "preview".into(),
@@ -480,10 +532,10 @@ impl Command for PatchImport {
             if ctx.cancel.is_cancelled() {
                 return Err(ProtoError::new(ErrorCode::Cancelled, "call cancelled"));
             }
-            let edit = set_patch_vetted(
+            let edit = set_patch_target(
                 s,
                 &ctx,
-                Hex64(p.address),
+                (p.kind, p.address),
                 p.bytes.clone(),
                 note.clone(),
                 args.group.clone(),
@@ -507,6 +559,7 @@ impl Command for PatchImport {
             }
             out.patches.push(ImportedPatch {
                 address: Hex64(p.address),
+                target: p.kind.as_str().into(),
                 length: p.bytes.len() as u32,
                 file_offset: Hex64(p.offset),
                 status: if proposed { "proposed" } else { "applied" }.into(),
@@ -518,6 +571,9 @@ impl Command for PatchImport {
 }
 
 struct Piece {
+    /// `Va` for bytes the program loads, `Offset` for headers and padding.
+    kind: PatchKind,
+    /// The address, or the file offset for an `Offset` piece.
     address: u64,
     offset: u64,
     bytes: Vec<u8>,
@@ -637,19 +693,26 @@ fn without_pe_checksum(image: &[u8], runs: Vec<Record>) -> Vec<Record> {
     out
 }
 
+/// Bytes the program loads become address patches; bytes it does not (a header, the padding
+/// after a section, where an export puts a code cave) become file-offset patches.
 fn split_run(map: &OffsetMap, r: &Record, out: &mut Vec<Piece>) -> Result<(), ProtoError> {
     let mut done = 0usize;
     while done < r.bytes.len() {
         let offset = r.offset + done as u64;
         let left = (r.bytes.len() - done).min(MAX_PATCH_BYTES) as u64;
-        let (address, len) = map.address(offset, left).ok_or_else(|| {
-            invalid(format!(
-                "the file changes offset {offset:#x}, which is not loaded into memory (a header \
-                 or padding), so there is no address to patch"
-            ))
-        })?;
+        let (kind, address, len) = match map.address(offset, left) {
+            Some((address, len)) => (PatchKind::Va, address, len),
+            None => {
+                let mut len = 1u64;
+                while len < left && map.address(offset + len, 1).is_none() {
+                    len += 1;
+                }
+                (PatchKind::Offset, offset, len)
+            }
+        };
         let len = len as usize;
         out.push(Piece {
+            kind,
             address,
             offset,
             bytes: r.bytes[done..done + len].to_vec(),
@@ -687,8 +750,12 @@ mod tests {
             author: kraken_model::Author::user("t"),
             ts_ms: 0,
         };
-        let (patched, _) =
-            apply_project_patches(&binary, std::slice::from_ref(&patch), DLL_BASE).expect("apply");
+        let (patched, _) = crate::patchfile::apply_project_patches(
+            &binary,
+            std::slice::from_ref(&patch),
+            DLL_BASE,
+        )
+        .expect("apply");
         let field = pe_checksum_field(&image).expect("pe");
         assert_ne!(image[field.clone()], patched[field], "the checksum changes");
 
