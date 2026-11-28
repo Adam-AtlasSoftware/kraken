@@ -15,6 +15,9 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "../../crates/engine-native-sys/longfix.rs"]
+mod longfix;
+
 use crate::native_src::{PREFIX, SHA256, TAG, URL, extract, fetch_archive, source_root};
 use crate::{Result, cache_dir};
 
@@ -240,6 +243,11 @@ fn build_compiler(src: &Path, build: &Path) -> Result<PathBuf> {
         if !s.is_file() {
             return Err(format!("{} is missing", s.display()));
         }
+        // `long` is 32 bits on Windows: compile the fixed copy (see longfix.rs)
+        let s = match longfix::fix_for(f).filter(|_| cfg!(windows)) {
+            Some(fix) => fixed_copy(&s, fix, &build.join("win64"))?,
+            None => s,
+        };
         jobs.push((true, s, obj.join(format!("{f}.{suffix}"))));
     }
     for f in ZLIB {
@@ -301,6 +309,21 @@ fn build_compiler(src: &Path, build: &Path) -> Result<PathBuf> {
         }
     }
     Ok(exe)
+}
+
+/// Writes `source` with `fix` applied into `dir` (only when it changed, so its object is not
+/// rebuilt every run) and returns the copy's path. Its quoted includes resolve through `cpp/`
+/// on the include path.
+fn fixed_copy(source: &Path, fix: &longfix::Fix, dir: &Path) -> Result<PathBuf> {
+    let text =
+        fs::read_to_string(source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
+    let fixed = longfix::apply(fix, &text)?;
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let out = dir.join(format!("{}.cc", fix.file));
+    if fs::read_to_string(&out).ok().as_deref() != Some(fixed.as_str()) {
+        fs::write(&out, fixed).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    }
+    Ok(out)
 }
 
 fn newer(a: &Path, b: &Path) -> bool {
@@ -374,5 +397,31 @@ fn compare_with_install(dest: &Path) {
             ours.len(),
             theirs.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Windows fixes still match the pinned sources (checked on every platform, so a source
+    /// update that breaks them fails here and not only on a Windows runner).
+    #[test]
+    fn windows_long_fixes_apply_to_the_pinned_sources() {
+        let Ok(root) = source_root() else { return };
+        let cpp = root.join("decompile/cpp");
+        if !cpp.is_dir() {
+            eprintln!("skipped: no sources in {}", cpp.display());
+            return;
+        }
+        for fix in longfix::FIXES {
+            let text = fs::read_to_string(cpp.join(format!("{}.cc", fix.file))).unwrap();
+            let fixed = longfix::apply(fix, &text).unwrap();
+            assert!(
+                !fixed.contains("stoul(") && !fixed.contains("strtoul("),
+                "{}",
+                fix.file
+            );
+        }
     }
 }

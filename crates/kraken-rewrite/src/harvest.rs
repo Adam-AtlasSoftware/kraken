@@ -6,10 +6,12 @@
 //! What is recorded is what the function was handed. State it reads through globals is not part
 //! of a case; the program image the runner installs gives those their initial values.
 
+#[cfg(unix)]
 use std::collections::BTreeSet;
 
 #[cfg(unix)]
 use kraken_emu::confined::{DebugChild, DebugReply, DebugRequest};
+#[cfg(unix)]
 use kraken_emu::session::SessionStop;
 
 use crate::abi::{Arg, Callback, Link, Param, Signature};

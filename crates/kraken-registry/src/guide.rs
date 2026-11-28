@@ -279,7 +279,7 @@ fn sysroot(f: &Facts) -> Vec<Suggestion> {
         format!(
             "This program is dynamically linked for {} and the emulator needs that \
              architecture's loader and libraries to run it. Setup downloads them (about \
-             20 MB from deb.debian.org); `kraken setup --sysroots` does the same.",
+             20 MB from the Debian archive); `kraken setup --sysroots` does the same.",
             f.arch
         ),
         Some("setup_sysroots"),
@@ -297,7 +297,7 @@ fn portable_libs(f: &Facts) -> Vec<Suggestion> {
         "Install portable libraries for the emulator",
         "The last run stopped at an instruction the emulator does not implement, inside one of \
          this computer's own libraries. Portable ones run on the emulated CPU; Setup \
-         downloads them (about 20 MB from deb.debian.org) and the next run uses them."
+         downloads them (about 20 MB from the Debian archive) and the next run uses them."
             .to_string(),
         Some("setup_sysroots"),
         json!({}),

@@ -13,7 +13,7 @@ kraken-assist = { path = "../kraken-assist", version = "0.4.1" }
 kraken-host = { path = "../kraken-host", version = "0.4.1" }
 kraken-proto.workspace = true
 kraken-registry = { path = "../kraken-registry", version = "0.4.1" }
-rmcp = { version = "=3.5.1", features = ["server", "transport-io", "elicitation"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["base64", "macros", "server", "transport-io", "elicitation"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -24,6 +24,6 @@ tracing = "0.1"
 [dev-dependencies]
 kraken-engine = { path = "../kraken-engine", version = "0.4.1" }
 engine-fake = { path = "../engine-fake", version = "0.4.1" }
-rmcp = { version = "=3.5.1", features = ["server", "client", "transport-io", "elicitation"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["base64", "macros", "server", "client", "transport-io", "elicitation"] }
 tempfile = "3"
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util"] }

@@ -10,6 +10,9 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+#[path = "longfix.rs"]
+mod longfix;
+
 const TAG: &str = "Ghidra_12.2_build";
 
 /// Ghidra sources of the decompiler library: the Makefile's CORE, DECCORE and SLEIGH sets plus
@@ -115,6 +118,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed=HOME");
     println!("cargo::rerun-if-env-changed=USERPROFILE");
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=longfix.rs");
     println!("cargo::rerun-if-changed=shim/kraken_shim.hh");
     println!("cargo::rerun-if-changed=shim/kraken_shim.cc");
     println!("cargo::rerun-if-changed=src/lib.rs");
@@ -190,7 +194,11 @@ fn main() {
                 src.display()
             );
         }
-        d.file(p);
+        // `long` is 32 bits on Windows: compile the fixed copy (see longfix.rs)
+        match longfix::fix_for(f).filter(|_| windows) {
+            Some(fix) => d.file(fixed_copy(&p, fix)),
+            None => d.file(p),
+        };
     }
     d.compile("kraken_ghidra_decomp");
 
@@ -220,6 +228,25 @@ fn main() {
 
     println!("cargo::rustc-cfg=kraken_native");
     println!("cargo::metadata=src={}", src.display());
+}
+
+/// Writes `source` with `fix` applied into OUT_DIR and returns the copy's path. The copy's
+/// quoted includes still resolve: the compiler looks in the include path (`cpp/`) after the
+/// copy's own directory.
+fn fixed_copy(source: &Path, fix: &longfix::Fix) -> PathBuf {
+    let text = std::fs::read_to_string(source)
+        .unwrap_or_else(|e| panic!("engine-native-sys: cannot read {}: {e}", source.display()));
+    let fixed = longfix::apply(fix, &text).unwrap_or_else(|e| panic!("engine-native-sys: {e}"));
+    let out_dir = env::var_os("OUT_DIR").unwrap_or_else(|| panic!("cargo sets OUT_DIR"));
+    let dir = PathBuf::from(out_dir).join("win64");
+    std::fs::create_dir_all(&dir)
+        .unwrap_or_else(|e| panic!("engine-native-sys: cannot create {}: {e}", dir.display()));
+    let out = dir.join(format!("{}.cc", fix.file));
+    if std::fs::read_to_string(&out).ok().as_deref() != Some(fixed.as_str()) {
+        std::fs::write(&out, fixed)
+            .unwrap_or_else(|e| panic!("engine-native-sys: cannot write {}: {e}", out.display()));
+    }
+    out
 }
 
 /// Turns every compiler warning off (third-party sources).

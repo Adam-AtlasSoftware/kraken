@@ -161,7 +161,7 @@ impl Session {
     }
 
     /// What the screen shows, line by line (tests).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn screen_text(&self) -> String {
         let term = self.term.lock();
         let grid = term.grid();
@@ -349,7 +349,7 @@ impl Terminals {
     }
 
     /// The shell on show (tests).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn active(&self) -> Option<&Session> {
         self.sessions.get(self.active)
     }
@@ -777,20 +777,16 @@ fn mouse(
         && let Some(text) = term.selection_to_string().filter(|t| !t.is_empty())
     {
         // Selected text is ready to paste, as X11 terminals do with the primary selection.
+        #[cfg(target_os = "linux")]
         let _ = arboard::Clipboard::new().and_then(|mut c| {
-            #[cfg(target_os = "linux")]
-            {
-                use arboard::SetExtLinux;
-                c.set()
-                    .clipboard(arboard::LinuxClipboardKind::Primary)
-                    .text(text)
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                let _ = (&mut c, text);
-                Ok(())
-            }
+            use arboard::SetExtLinux;
+            c.set()
+                .clipboard(arboard::LinuxClipboardKind::Primary)
+                .text(text)
         });
+        // Other systems have no primary selection.
+        #[cfg(not(target_os = "linux"))]
+        let _ = text;
     }
 }
 
@@ -908,8 +904,10 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
+    #[cfg(unix)]
     fn wait_for(s: &mut Session, ctx: &egui::Context, what: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {

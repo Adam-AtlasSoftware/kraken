@@ -255,7 +255,14 @@ async fn all(s: &Surfaces, tool: &str, args: Value) -> Value {
         normalise(&via_mcp.1, s),
     );
     assert_eq!(d, c, "{tool} {args}: direct vs daemon CLI differ");
-    assert_eq!(d, m, "{tool} {args}: direct vs daemon MCP differ");
+    // MCP leaves the decompiler's per-span tokens out (kraken-mcp's `slim`); the rest is equal.
+    let mut slim = d.clone();
+    if matches!(tool, "decompile" | "decompile_patched")
+        && let Some(t) = slim.get_mut("tokens")
+    {
+        *t = Value::Array(Vec::new());
+    }
+    assert_eq!(slim, m, "{tool} {args}: direct vs daemon MCP differ");
     d
 }
 
