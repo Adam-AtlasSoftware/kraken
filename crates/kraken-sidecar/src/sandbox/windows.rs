@@ -18,16 +18,18 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER,
+    TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
     ACE_HEADER, ACL, CONTAINER_INHERIT_ACE, CreateRestrictedToken, CreateWellKnownSid,
-    DISABLE_MAX_PRIVILEGE, GetAce, GetSecurityDescriptorSacl, GetSidSubAuthority,
-    GetSidSubAuthorityCount, GetTokenInformation, LABEL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE,
-    PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, GetAce, GetSecurityDescriptorSacl,
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, LABEL_SECURITY_INFORMATION,
+    OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
     SYSTEM_MANDATORY_LABEL_ACE, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenGroups,
-    TokenIntegrityLevel, WinLowLabelSid,
+    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER, TokenGroups,
+    TokenIntegrityLevel, TokenUser, WinLowLabelSid,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_UI_RESTRICTIONS,
@@ -453,11 +455,109 @@ fn sid_string(sid: PSID) -> Option<String> {
 /// inheritable Low mandatory label (existing contents inherit it too). A directory that already
 /// carries one is left alone.
 fn grant_low_write(dir: &Path) -> Result<(), Failure> {
-    let step = "labelling a writable directory for Low integrity";
     let path = wide_nul(dir.as_os_str());
     if has_low_label(&path) {
         return Ok(());
     }
+    match set_low_label(dir, &path) {
+        // Changing a label takes WRITE_OWNER, which a folder made under a drive's root (C:\RE)
+        // does not give its creator: the root grants Modify only. The owner may always change
+        // the DACL, so it grants itself WRITE_OWNER on this one directory and tries again.
+        Err(f) if f.err.kind() == io::ErrorKind::PermissionDenied => {
+            if allow_owner_relabel(&path).is_err() {
+                return Err(f);
+            }
+            set_low_label(dir, &path)
+        }
+        r => r,
+    }
+}
+
+/// Gives the current user WRITE_OWNER on the object at `path` (NUL-terminated), not inherited.
+fn allow_owner_relabel(path: &[u16]) -> Result<(), Failure> {
+    let step = "letting the owner relabel a writable directory";
+    const WRITE_OWNER: u32 = 0x0008_0000;
+    let mut own: HANDLE = null_mut();
+    // SAFETY: the pseudo handle of the current process is always valid; `own` is wrapped right
+    // after a successful call.
+    check(
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut own) },
+        step,
+    )?;
+    // SAFETY: `own` is a live handle that nothing else owns.
+    let own = unsafe { OwnedHandle::from_raw_handle(own) };
+    let user = token_info(&own, TokenUser, step)?;
+    // SAFETY: GetTokenInformation(TokenUser) filled the 8-byte aligned buffer with a TOKEN_USER
+    // whose SID lies inside it; the buffer outlives every use of `sid`.
+    let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    let mut dacl: *mut ACL = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: `path` is NUL-terminated; `dacl` points into `sd`, freed below.
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != 0 {
+        return Err(Failure {
+            step,
+            err: io::Error::from_raw_os_error(rc as i32),
+        });
+    }
+    let access = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: WRITE_OWNER,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: 0,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_USER,
+            ptstrName: sid.cast(),
+        },
+    };
+    let mut merged: *mut ACL = null_mut();
+    // SAFETY: `access` names a SID alive for the call; `dacl` is the object's DACL inside `sd`
+    // (or null); `merged` is allocated by the call and freed below, as is `sd`.
+    let rc = unsafe {
+        let mut rc = SetEntriesInAclW(1, &access, dacl, &mut merged);
+        if rc == 0 {
+            rc = SetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                merged,
+                null(),
+            );
+        }
+        if !merged.is_null() {
+            LocalFree(merged as HLOCAL);
+        }
+        LocalFree(sd as HLOCAL);
+        rc
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(Failure {
+            step,
+            err: io::Error::from_raw_os_error(rc as i32),
+        })
+    }
+}
+
+/// Sets the inheritable Low label on `dir` (`path` is its NUL-terminated wide form).
+fn set_low_label(dir: &Path, path: &[u16]) -> Result<(), Failure> {
+    let step = "labelling a writable directory for Low integrity";
     let sddl = wide_nul(OsStr::new(LOW_LABEL_SDDL));
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: `sddl` is NUL-terminated; the descriptor is freed below.
