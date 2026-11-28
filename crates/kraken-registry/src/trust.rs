@@ -71,6 +71,9 @@ pub fn check_agent_path_in(
     home: Option<&Path>,
 ) -> Result<PathBuf, ProtoError> {
     let resolved = resolve(path).map_err(|e| refuse(what, path, &e.to_string()))?;
+    if cfg!(windows) && in_user_programs(&resolved, home) {
+        return Ok(resolved);
+    }
     match location_problem(&resolved, home) {
         Some(why) => Err(refuse(what, path, why)),
         None => Ok(resolved),
@@ -272,6 +275,24 @@ pub fn check_agent_output(
     Ok(resolved)
 }
 
+/// True for a path under `AppData\Local\Programs` of the home directory, where per-user
+/// Windows applications install; agents may read programs there, never write.
+fn in_user_programs(resolved: &Path, home: Option<&Path>) -> bool {
+    let Some(home) = home else {
+        return false;
+    };
+    let home = kraken_proto::fspath::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let Ok(rest) = resolved.strip_prefix(&home) else {
+        return false;
+    };
+    let mut parts = rest.components();
+    ["AppData", "Local", "Programs"].iter().all(|want| {
+        parts
+            .next()
+            .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(want))
+    }) && parts.next().is_some()
+}
+
 /// True for a path in the temporary folder on Windows, which lies inside the home directory
 /// (`AppData\Local\Temp`) but holds no settings or credentials.
 fn in_windows_temp(resolved: &Path) -> bool {
@@ -353,6 +374,23 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn per_user_programs_are_recognised() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = kraken_proto::fspath::canonicalize(dir.path()).unwrap();
+        let app = home.join("appdata/Local/Programs/Tool/tool.exe");
+        assert!(in_user_programs(&app, Some(&home)));
+        assert!(!in_user_programs(
+            &home.join("AppData/Local/Programs"),
+            Some(&home)
+        ));
+        assert!(!in_user_programs(
+            &home.join("AppData/Roaming/Tool/tool.exe"),
+            Some(&home)
+        ));
+        assert!(!in_user_programs(&app, None));
+    }
+
     #[test]
     fn only_ordinary_files_pass() {
         let t = tempfile::tempdir().expect("tempdir");
