@@ -45,6 +45,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# Sparse model files for the serving tests.
+windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+
 [dev-dependencies]
 minisign = "0.9"
 tempfile = "3"

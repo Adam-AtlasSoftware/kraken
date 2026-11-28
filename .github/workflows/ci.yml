@@ -342,8 +342,16 @@ jobs:
       KRAKEN_NO_DAEMON: "1"
       # No KRAKEN_ALLOW_UNCONFINED: the engines must start in the Windows sandbox (restricted
       # token at Low integrity, job object), and the sandbox tests below check what it enforces.
+      # Incremental state roughly doubles the target directory and a CI build never reuses it.
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+      # C: holds the toolchains, caches and the tests' temporary files; the workspace (and so
+      # `target`) is on D:. Shown before and after the tests when space runs short.
+      - name: Disk space
+        if: runner.os == 'Windows'
+        shell: bash
+        run: df -h /c /d || true
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
@@ -397,6 +405,10 @@ jobs:
       - name: cargo test --workspace
         shell: bash
         run: cargo test --workspace --no-fail-fast 2>&1 | tee test-output.log; exit ${PIPESTATUS[0]}
+      - name: Disk space after the tests
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: df -h /c /d || true
 
       - name: Report test failures as annotations
         if: failure()

@@ -26,9 +26,36 @@ fn tmp() -> tempfile::TempDir {
 fn sparse(dir: &Path, name: &str, bytes: u64) -> PathBuf {
     let p = dir.join(name);
     let f = std::fs::File::create(&p).expect("model file");
+    mark_sparse(&f);
     f.set_len(bytes).expect("size");
     p
 }
+
+/// NTFS allocates the whole length of a file that is not marked sparse.
+#[cfg(windows)]
+fn mark_sparse(f: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+    let mut returned = 0u32;
+    // SAFETY: the handle is open for the call; the control code takes no buffers.
+    let ok = unsafe {
+        DeviceIoControl(
+            f.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(ok != 0, "sparse: {}", std::io::Error::last_os_error());
+}
+
+#[cfg(not(windows))]
+fn mark_sparse(_: &std::fs::File) {}
 
 fn model(id: &str, path: PathBuf, cpu_only: bool) -> LocalModel {
     LocalModel {
