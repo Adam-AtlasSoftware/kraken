@@ -272,8 +272,12 @@ impl DailyLedger {
         if let Some(p) = non_empty("KRAKEN_AI_USAGE_FILE") {
             return Some(Self::at(p));
         }
+        // On Windows %LOCALAPPDATA% comes before HOME, as for every other KRAKEN data file: a
+        // window started from the Start Menu has no HOME.
+        let local = || non_empty("LOCALAPPDATA").filter(|p| cfg!(windows) && p.is_absolute());
         let base = non_empty("XDG_DATA_HOME")
             .filter(|p| p.is_absolute())
+            .or_else(local)
             .or_else(|| non_empty("HOME").map(|h| h.join(".local/share")))?;
         Some(Self::at(base.join("kraken").join("ai-usage-daily.json")))
     }

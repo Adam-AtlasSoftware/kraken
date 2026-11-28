@@ -221,7 +221,7 @@ pub fn text_backend(
         .map_err(|e| AssistError::Config(e.to_string()))?;
     let paths = kraken_acp::AgentPaths::from_env_with(env).ok_or_else(|| {
         AssistError::Config(
-            "cannot place agent files: neither XDG_DATA_HOME nor HOME is set".to_string(),
+            "cannot place agent files: none of XDG_DATA_HOME, LOCALAPPDATA (Windows) and HOME is set".to_string(),
         )
     })?;
     let resolver = kraken_acp::Resolver {

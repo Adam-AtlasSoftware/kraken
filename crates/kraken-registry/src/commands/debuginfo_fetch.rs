@@ -161,6 +161,13 @@ pub fn download_cache() -> Option<PathBuf> {
     if let Some(x) = set("XDG_DATA_HOME").filter(|p| p.is_absolute()) {
         return Some(x.join("kraken/debuginfo"));
     }
+    // On Windows the data dir is %LOCALAPPDATA%\kraken; a window started from the Start Menu
+    // has no HOME.
+    if cfg!(windows)
+        && let Some(l) = set("LOCALAPPDATA").filter(|p| p.is_absolute())
+    {
+        return Some(l.join("kraken").join("debuginfo"));
+    }
     set("HOME").map(|h| h.join(".local/share/kraken/debuginfo"))
 }
 
