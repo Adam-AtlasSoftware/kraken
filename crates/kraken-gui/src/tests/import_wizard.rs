@@ -249,8 +249,10 @@ fn the_wizard_finds_checks_and_attaches_a_separate_debug_file() {
     assert!(has(&k, "--debug-file"));
     let w = k.h.state().import_wizard().unwrap();
     let cmds = w.commands();
+    // The command quotes a path that needs it (backslashes on Windows).
     assert!(
-        cmds[0].contains(&format!("--debug-file {want}")),
+        cmds[0].contains(&format!("--debug-file {want}"))
+            || cmds[0].contains(&format!("--debug-file '{want}'")),
         "{cmds:?}"
     );
     assert_eq!(cmds[1], "kraken analyze");
